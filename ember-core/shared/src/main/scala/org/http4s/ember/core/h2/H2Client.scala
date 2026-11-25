@@ -202,7 +202,7 @@ private[ember] class H2Client[F[_]](
           localSettings.initialWindowSize,
         )
         pendingReadCredit <- SignallingRef[F, Int](0)
-        writeWindow <- H2Connection.WriteWindow.init[F](defaultSettings.initialWindowSize)
+        writeWindow <- H2Connection.PermitPool.init[F](defaultSettings.initialWindowSize)
         queue <- cats.effect.std.Queue.bounded[F, EncodableH2Frame](128)
         hpack <- Hpack.create[F](
           localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize)

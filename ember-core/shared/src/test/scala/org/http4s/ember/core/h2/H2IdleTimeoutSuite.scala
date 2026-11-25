@@ -107,7 +107,7 @@ class H2IdleTimeoutSuite extends Http4sSuite {
         localSettings.initialWindowSize,
       )
       pendingReadCredit <- SignallingRef[IO, Int](0)
-      writeWindow <- H2Connection.WriteWindow.init[IO](
+      writeWindow <- H2Connection.PermitPool.init[IO](
         H2Frame.Settings.ConnectionSettings.default.initialWindowSize
       )
       outgoing <- Queue.unbounded[IO, EncodableH2Frame]

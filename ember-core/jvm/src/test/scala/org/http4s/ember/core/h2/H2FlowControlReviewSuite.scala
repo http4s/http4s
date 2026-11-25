@@ -74,7 +74,7 @@ class H2FlowControlReviewSuite extends H2Suite {
       state <- H2Connection
         .initState[IO](settings, settings.initialWindowSize)
       pendingReadCredit <- SignallingRef[IO, Int](0)
-      writeWindow <- H2Connection.WriteWindow.init[IO](
+      writeWindow <- H2Connection.PermitPool.init[IO](
         H2Frame.Settings.SettingsInitialWindowSize(initialConnectionWindowSize)
       )
       created <- Queue.unbounded[IO, Int]

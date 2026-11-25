@@ -64,5 +64,5 @@ trait H2Suite extends Http4sSuite {
     frames.collect { case H2Frame.WindowUpdate(`id`, increment) => increment }
 
   protected def increaseWindowSize(h2: H2Connection[IO], size: Int): IO[Unit] =
-    h2.writeWindow.add(size).void
+    h2.writeWindow.change(size).void
 }

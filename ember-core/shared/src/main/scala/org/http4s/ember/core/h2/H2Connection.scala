@@ -46,7 +46,7 @@ private[h2] class H2Connection[F[_]](
     val mapRef: Ref[F, Map[Int, H2Stream[F]]],
     val state: Ref[F, H2Connection.State[F]], // odd if client, even if server
     val pendingReadCredit: SignallingRef[F, Int],
-    val writeWindow: H2Connection.WriteWindow[F],
+    val writeWindow: H2Connection.PermitPool[F],
     outgoingQueue: cats.effect.std.Queue[F, EncodableH2Frame],
     val createdStreams: cats.effect.std.Queue[F, Int],
     val closedStreams: cats.effect.std.Queue[F, Int],
@@ -303,7 +303,7 @@ private[h2] class H2Connection[F[_]](
             case (_, Outcome.Succeeded(_)) => F.unit
             case (available, _) =>
               // put the bytes back into the window if the offer gets canceled
-              writeWindow.add(available).ifM(F.unit, goAway(H2Error.FlowControlError))
+              writeWindow.change(available).ifM(F.unit, goAway(H2Error.FlowControlError))
           }.flatMap {
             case Some(remaining) => go(remaining)
             case None => F.unit
@@ -707,7 +707,7 @@ private[h2] class H2Connection[F[_]](
           goAway(H2Error.ProtocolError)
       case (w @ H2Frame.WindowUpdate(i, size), st) =>
         i match {
-          case 0 => writeWindow.add(size).ifM(F.unit, goAway(H2Error.FlowControlError))
+          case 0 => writeWindow.change(size).ifM(F.unit, goAway(H2Error.FlowControlError))
           case otherwise =>
             mapRef.get.map(_.get(otherwise)).flatMap {
               case Some(s) =>
@@ -891,48 +891,77 @@ private[h2] object H2Connection {
       )
     )
 
-  private[h2] class WriteWindow[F[_]] private (
-      windowOpen: Semaphore[F],
-      windowBytes: Ref[F, Int],
+  /** A pool of permits that permits partial acquisition.
+    *
+    * This is very similar to a semaphore but varies in two ways:
+    *
+    * 1. It allows partial acquisition of permits. If more permits than are
+    *    available are requested, only the available permits are granted.
+    * 2. The number of available permits can be changed dynamically, and can
+    *    even go negative.
+    */
+  private[h2] class PermitPool[F[_]] private (
+      permitLock: Semaphore[F],
+      availablePermits: Ref[F, Int],
   )(implicit F: MonadCancelThrow[F]) {
-    val available: F[Int] = windowBytes.get
+    val available: F[Int] = availablePermits.get
 
-    def take(bytes: Int): F[Int] =
-      // Always allow a 0 byte request, per RFC 9113 6.9.1
-      if (bytes == 0) F.pure(0)
+    /** Take up to `permits` permits from the pool. If fewer permits are
+      * available, only the available permits are granted.
+      */
+    def take(permits: Int): F[Int] =
+      // Always allow a 0 permit request, so writing 0 bytes is allowed, per RFC 9113 6.9.1
+      if (permits == 0) F.pure(0)
       else {
-        require(bytes > 0)
+        require(permits > 0)
 
         F.uncancelable(poll =>
-          poll(windowOpen.acquire) >>
-            windowBytes.flatModify { currentWindow =>
-              val available = Math.min(bytes, currentWindow)
-              val nextWindow = currentWindow - available
+          poll(permitLock.acquire) >>
+            availablePermits.flatModify { currentPermits =>
+              val available = Math.min(permits, Math.max(0, currentPermits))
+              val nextPermits = currentPermits - available
 
-              (nextWindow, windowOpen.release.whenA(nextWindow > 0).as(available))
+              (nextPermits, permitLock.release.whenA(nextPermits > 0).as(available))
             }
-        )
-      }
-
-    def add(bytes: Int): F[Boolean] =
-      windowBytes.flatModify { currentWindow =>
-        require(bytes >= 0)
-        try {
-          val nextWindow = Math.addExact(currentWindow, bytes)
-          (nextWindow, windowOpen.release.whenA(currentWindow == 0 && nextWindow > 0).as(true))
-        } catch {
-          case _: ArithmeticException => (currentWindow, F.pure(false))
+        ).flatMap {
+          // Handle the case where a negative change was made, but hasn't locked access yet.
+          // A real request for zero permits should be handled by the initial check above.
+          case 0 => take(permits)
+          case n => F.pure(n)
         }
       }
+
+    /**
+      * Change the number of available permits by `by`. 
+      *
+      * @param by The number of permits to change by. Can be positive or negative.
+      * @return `true` if the change was successful, `false` if it would overflow.
+      */
+    def change(by: Int): F[Boolean] =
+      availablePermits.flatModify { currentPermits =>
+        try {
+          val nextPermits = Math.addExact(currentPermits, by)
+          (nextPermits, permitLock.release.whenA(currentPermits <= 0 && nextPermits > 0).as(true))
+        } catch {
+          case _: ArithmeticException => (currentPermits, F.pure(false))
+        }
+      }
+
+    def use(permits: Int): Resource[F, Int] =
+      Resource.makeFull[F, Int](poll => poll(take(permits)))(acquired =>
+        change(acquired)
+          .ifM(F.unit, F.raiseError(new IllegalStateException("Could not return permits")))
+      )
+
   }
 
-  private[h2] object WriteWindow {
-    def init[F[_]: Concurrent](initialSize: SettingsInitialWindowSize): F[WriteWindow[F]] =
+  private[h2] object PermitPool {
+    def init[F[_]: Concurrent](initialSize: SettingsInitialWindowSize): F[PermitPool[F]] =
       (
         Semaphore[F](if (initialSize.windowSize > 0) 1 else 0),
         Ref[F].of(initialSize.windowSize.toInt),
       )
-        .mapN(new WriteWindow(_, _))
+        .mapN(new PermitPool(_, _))
   }
 
   final case class KillWithoutMessage()

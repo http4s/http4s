@@ -124,7 +124,7 @@ class H2ConnectionSuite extends H2Suite {
         localSettings.initialWindowSize,
       )
       pendingReadCredit <- SignallingRef[IO, Int](0)
-      writeWindow <- H2Connection.WriteWindow.init[IO](
+      writeWindow <- H2Connection.PermitPool.init[IO](
         H2Frame.Settings.SettingsInitialWindowSize(initialConnectionWindowSize)
       )
       outgoing <- Queue.unbounded[IO, EncodableH2Frame]
@@ -903,45 +903,45 @@ class H2ConnectionSuite extends H2Suite {
     )
   }
 
-  test("WriteWindow has the initialized amount available") {
+  test("PermitPool has the initialized amount available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
+      H2Connection.PermitPool
         .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
         .flatMap(_.available)
         .map(assertEquals(_, 5))
     )
   }
 
-  test("WriteWindow has bytes available after taking some") {
+  test("PermitPool has permits available after taking some") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
+      H2Connection.PermitPool
         .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
         .flatMap(window => window.take(3) >> window.available)
         .map(assertEquals(_, 2))
     )
   }
 
-  test("WriteWindow has 0 bytes available after taking more than available") {
+  test("PermitPool has 0 permits available after taking more than available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
+      H2Connection.PermitPool
         .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
         .flatMap(window => window.take(300) >> window.available)
         .map(assertEquals(_, 0))
     )
   }
 
-  test("WriteWindow.takes only returns what is available") {
+  test("PermitPool.takes only returns what is available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
+      H2Connection.PermitPool
         .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
         .flatMap(window => window.take(300))
         .map(assertEquals(_, 5))
     )
   }
 
-  test("WriteWindow.take blocks when no bytes are available") {
+  test("PermitPool.take blocks when no permits are available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
+      H2Connection.PermitPool
         .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
         .flatMap(window =>
           window.take(300) >> interceptIO[TimeoutException](window.take(300).timeout(100.millis))
@@ -949,25 +949,38 @@ class H2ConnectionSuite extends H2Suite {
     )
   }
 
-  test("WriteWindow.take for 0 bytes does not block even when no bytes are available") {
+  test("PermitPool.take for 0 permits does not block even when no permits are available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
+      H2Connection.PermitPool
         .init[IO](H2Frame.Settings.SettingsInitialWindowSize(0))
         .flatMap(window => window.take(0))
         .map(assertEquals(_, 0))
     )
   }
 
-  test("WriteWindow.take unblocks when bytes become available") {
+  test("PermitPool.take unblocks when permits become available") {
     TestControl.executeEmbed(
       for {
-        window <- H2Connection.WriteWindow
+        window <- H2Connection.PermitPool
           .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
         _ <- window.take(300)
         blocked <- window.take(300).start
-        _ <- window.add(200)
+        _ <- window.change(200)
         remainingBytes <- blocked.join.flatMap(_.embedError)
       } yield assertEquals(remainingBytes, 200)
+    )
+  }
+
+  test("PermitPool.take blocks when permits were changed") {
+    TestControl.executeEmbed(
+      for {
+        window <- H2Connection.PermitPool
+          .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+        _ <- window.change(-300)
+        blocked <- window.take(300).start
+        _ <- window.change(300)
+        takenPermits <- blocked.join.flatMap(_.embedError)
+      } yield assertEquals(takenPermits, 5)
     )
   }
 }
