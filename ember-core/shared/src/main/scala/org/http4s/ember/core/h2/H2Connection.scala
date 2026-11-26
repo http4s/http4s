@@ -665,18 +665,25 @@ private[h2] class H2Connection[F[_]](
               val newSettings = H2Frame.Settings.updateSettings(settings, s.remoteSettings)
               val differenceInWindow =
                 newSettings.initialWindowSize.windowSize - s.remoteSettings.initialWindowSize.windowSize
+              val differenceInMaxConcurrentStreams =
+                newSettings.maxConcurrentStreams.value - s.remoteSettings.maxConcurrentStreams.value
+
               (
                 s.copy(remoteSettings = newSettings),
-                (newSettings, differenceInWindow),
+                (newSettings, differenceInWindow, differenceInMaxConcurrentStreams),
               )
             }
-            (settings, differenceInWindow) = t
+            (settings, differenceInWindow, differenceInMaxConcurrentStreams) = t
 
             _ <- mapRef.get.flatMap { map =>
               map.toList.traverse { case (_, stream) =>
                 stream.modifyWriteWindow(differenceInWindow)
               }
             }
+            _ <- maxConcurrentStreams
+              .change(differenceInMaxConcurrentStreams)
+              .ifM(F.unit, goAway(H2Error.ProtocolError))
+
             _ <- offerFrame(H2Frame.Settings.Ack)
             _ <- settingsAck.complete(Either.right(settings)).void
 
@@ -932,8 +939,7 @@ private[h2] object H2Connection {
         }
       }
 
-    /**
-      * Change the number of available permits by `by`. 
+    /** Change the number of available permits by `by`.
       *
       * @param by The number of permits to change by. Can be positive or negative.
       * @return `true` if the change was successful, `false` if it would overflow.
