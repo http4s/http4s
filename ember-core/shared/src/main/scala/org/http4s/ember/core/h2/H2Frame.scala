@@ -609,6 +609,7 @@ private[ember] object H2Frame {
       val default: ConnectionSettings = ConnectionSettings(
         tableSize = SettingsHeaderTableSize(4096),
         enablePush = SettingsEnablePush(isEnabled = true),
+        // Technically, maxConcurrentStreams should be unbounded by default, but that's rather silly
         maxConcurrentStreams = SettingsMaxConcurrentStreams(1024),
         initialWindowSize = SettingsInitialWindowSize(65535),
         maxFrameSize = SettingsMaxFrameSize(16384),

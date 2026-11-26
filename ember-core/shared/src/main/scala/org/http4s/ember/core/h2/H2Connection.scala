@@ -47,6 +47,7 @@ private[h2] class H2Connection[F[_]](
     val state: Ref[F, H2Connection.State[F]], // odd if client, even if server
     val pendingReadCredit: SignallingRef[F, Int],
     val writeWindow: H2Connection.PermitPool[F],
+    val maxConcurrentStreams: H2Connection.PermitPool[F],
     outgoingQueue: cats.effect.std.Queue[F, EncodableH2Frame],
     val createdStreams: cats.effect.std.Queue[F, Int],
     val closedStreams: cats.effect.std.Queue[F, Int],
@@ -956,10 +957,10 @@ private[h2] object H2Connection {
   }
 
   private[h2] object PermitPool {
-    def init[F[_]: Concurrent](initialSize: SettingsInitialWindowSize): F[PermitPool[F]] =
+    def init[F[_]: Concurrent](initialSize: Int): F[PermitPool[F]] =
       (
-        Semaphore[F](if (initialSize.windowSize > 0) 1 else 0),
-        Ref[F].of(initialSize.windowSize.toInt),
+        Semaphore[F](if (initialSize > 0) 1 else 0),
+        Ref[F].of(initialSize),
       )
         .mapN(new PermitPool(_, _))
   }

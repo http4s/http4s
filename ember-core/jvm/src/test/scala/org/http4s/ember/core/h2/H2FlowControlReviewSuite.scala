@@ -74,8 +74,9 @@ class H2FlowControlReviewSuite extends H2Suite {
       state <- H2Connection
         .initState[IO](settings, settings.initialWindowSize)
       pendingReadCredit <- SignallingRef[IO, Int](0)
-      writeWindow <- H2Connection.PermitPool.init[IO](
-        H2Frame.Settings.SettingsInitialWindowSize(initialConnectionWindowSize)
+      writeWindow <- H2Connection.PermitPool.init[IO](initialConnectionWindowSize)
+      maxConcurrentStreams <- H2Connection.PermitPool.init[IO](
+        settings.maxConcurrentStreams.value.toInt
       )
       created <- Queue.unbounded[IO, Int]
       closed <- Queue.unbounded[IO, Int]
@@ -93,6 +94,7 @@ class H2FlowControlReviewSuite extends H2Suite {
       state,
       pendingReadCredit,
       writeWindow,
+      maxConcurrentStreams,
       outgoing,
       created,
       closed,

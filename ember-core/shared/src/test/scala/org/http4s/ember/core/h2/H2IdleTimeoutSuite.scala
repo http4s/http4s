@@ -108,7 +108,10 @@ class H2IdleTimeoutSuite extends Http4sSuite {
       )
       pendingReadCredit <- SignallingRef[IO, Int](0)
       writeWindow <- H2Connection.PermitPool.init[IO](
-        H2Frame.Settings.ConnectionSettings.default.initialWindowSize
+        H2Frame.Settings.ConnectionSettings.default.initialWindowSize.windowSize.toInt
+      )
+      maxConcurrentStreams <- H2Connection.PermitPool.init[IO](
+        H2Frame.Settings.ConnectionSettings.default.maxConcurrentStreams.value.toInt
       )
       outgoing <- Queue.unbounded[IO, EncodableH2Frame]
       created <- Queue.unbounded[IO, Int]
@@ -127,6 +130,7 @@ class H2IdleTimeoutSuite extends Http4sSuite {
       stateRef,
       pendingReadCredit,
       writeWindow,
+      maxConcurrentStreams,
       outgoing,
       created,
       closed,

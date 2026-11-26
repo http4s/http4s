@@ -124,8 +124,9 @@ class H2ConnectionSuite extends H2Suite {
         localSettings.initialWindowSize,
       )
       pendingReadCredit <- SignallingRef[IO, Int](0)
-      writeWindow <- H2Connection.PermitPool.init[IO](
-        H2Frame.Settings.SettingsInitialWindowSize(initialConnectionWindowSize)
+      writeWindow <- H2Connection.PermitPool.init[IO](initialConnectionWindowSize)
+      maxConcurrentStreams <- H2Connection.PermitPool.init[IO](
+        H2Frame.Settings.ConnectionSettings.default.maxConcurrentStreams.value.toInt
       )
       outgoing <- Queue.unbounded[IO, EncodableH2Frame]
       created <- Queue.unbounded[IO, Int]
@@ -146,6 +147,7 @@ class H2ConnectionSuite extends H2Suite {
       stateRef,
       pendingReadCredit,
       writeWindow,
+      maxConcurrentStreams,
       outgoing,
       created,
       closed,
@@ -906,7 +908,7 @@ class H2ConnectionSuite extends H2Suite {
   test("PermitPool has the initialized amount available") {
     TestControl.executeEmbed(
       H2Connection.PermitPool
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+        .init[IO](5)
         .flatMap(_.available)
         .map(assertEquals(_, 5))
     )
@@ -915,7 +917,7 @@ class H2ConnectionSuite extends H2Suite {
   test("PermitPool has permits available after taking some") {
     TestControl.executeEmbed(
       H2Connection.PermitPool
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+        .init[IO](5)
         .flatMap(window => window.take(3) >> window.available)
         .map(assertEquals(_, 2))
     )
@@ -924,7 +926,7 @@ class H2ConnectionSuite extends H2Suite {
   test("PermitPool has 0 permits available after taking more than available") {
     TestControl.executeEmbed(
       H2Connection.PermitPool
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+        .init[IO](5)
         .flatMap(window => window.take(300) >> window.available)
         .map(assertEquals(_, 0))
     )
@@ -933,7 +935,7 @@ class H2ConnectionSuite extends H2Suite {
   test("PermitPool.takes only returns what is available") {
     TestControl.executeEmbed(
       H2Connection.PermitPool
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+        .init[IO](5)
         .flatMap(window => window.take(300))
         .map(assertEquals(_, 5))
     )
@@ -942,7 +944,7 @@ class H2ConnectionSuite extends H2Suite {
   test("PermitPool.take blocks when no permits are available") {
     TestControl.executeEmbed(
       H2Connection.PermitPool
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+        .init[IO](5)
         .flatMap(window =>
           window.take(300) >> interceptIO[TimeoutException](window.take(300).timeout(100.millis))
         )
@@ -952,7 +954,7 @@ class H2ConnectionSuite extends H2Suite {
   test("PermitPool.take for 0 permits does not block even when no permits are available") {
     TestControl.executeEmbed(
       H2Connection.PermitPool
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(0))
+        .init[IO](0)
         .flatMap(window => window.take(0))
         .map(assertEquals(_, 0))
     )
@@ -962,7 +964,7 @@ class H2ConnectionSuite extends H2Suite {
     TestControl.executeEmbed(
       for {
         window <- H2Connection.PermitPool
-          .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+          .init[IO](5)
         _ <- window.take(300)
         blocked <- window.take(300).start
         _ <- window.change(200)
@@ -975,7 +977,7 @@ class H2ConnectionSuite extends H2Suite {
     TestControl.executeEmbed(
       for {
         window <- H2Connection.PermitPool
-          .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+          .init[IO](5)
         _ <- window.change(-300)
         blocked <- window.take(300).start
         _ <- window.change(300)
