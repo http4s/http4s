@@ -21,6 +21,7 @@ import cats.effect._
 import cats.effect.kernel.Resource
 import cats.syntax.all._
 import com.comcast.ip4s._
+import fs2.Pure
 import fs2.Stream
 import fs2.io.net._
 import fs2.io.net.tls._
@@ -60,10 +61,11 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
     )
 
   private val httpVersionNotSupported =
-    Response(
-      Status.HttpVersionNotSupported,
-      headers = Headers(`Content-Length`.zero),
-    )
+    Response[Pure](Status.HttpVersionNotSupported)
+      .withEntity("Supported HTTP versions are HTTP/1.0 and HTTP/1.1.")
+
+  private val httpVersionNotSupportedNoBody =
+    httpVersionNotSupported.withBodyStream(EmptyBody)
 
   def server[F[_]](
       host: Option[Host],
@@ -433,7 +435,13 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
           )
 
         case _ =>
-          F.pure(httpVersionNotSupported.covary[F])
+          val resp =
+            if (req.method == Method.HEAD)
+              httpVersionNotSupportedNoBody
+            else
+              httpVersionNotSupported
+
+          F.pure(resp.covary[F])
       }
     } yield (req, resp, drain)
   }
