@@ -19,7 +19,8 @@ package org.http4s.ember.server
 import cats.effect._
 import cats.syntax.all._
 import com.comcast.ip4s._
-import fs2.{Chunk, Stream}
+import fs2.Chunk
+import fs2.Stream
 import fs2.io.net.BindException
 import fs2.io.net.ConnectException
 import fs2.io.net.Network
