@@ -21,7 +21,7 @@ import cats.data.NonEmptyList
 import org.http4s.headers._
 import org.typelevel.ci._
 
-class PsuedoHeadersSuite extends Http4sSuite {
+class PseudoHeadersSuite extends Http4sSuite {
 
   val connectionHeaders: List[Header.ToRaw] = List(
     Connection.close,
@@ -114,5 +114,23 @@ class PsuedoHeadersSuite extends Http4sSuite {
         None,
       )
     }
+  }
+
+  test("headersToRequestNoBody should parse an authority") {
+    val authority = "example.com"
+    val request = PseudoHeaders
+      .headersToRequestNoBody(
+        List(
+          (":method", "GET"),
+          (":scheme", "https"),
+          (":path", "/?q=v"),
+          (PseudoHeaders.AUTHORITY, authority),
+        )
+      )
+
+    assertEquals(
+      request.flatMap(_.uri.authority.map(_.renderString)),
+      Some(authority),
+    )
   }
 }

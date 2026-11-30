@@ -65,9 +65,8 @@ private[h2] object PseudoHeaders {
     l
   }
 
-  def headersToRequestNoBody(hI: List[(String, String)]): Option[Request[fs2.Pure]] = {
+  def headersToRequestNoBody(headers: List[(String, String)]): Option[Request[fs2.Pure]] = {
     // TODO This can be a 1 pass operation. This is not...
-    val headers: List[(String, String)] = hI.toList
     val pseudos = headers.takeWhile(_._1.startsWith(":"))
     val method = findWithNoDuplicates(pseudos)(_._1 === METHOD)
       .map(_._2)
@@ -110,7 +109,7 @@ private[h2] object PseudoHeaders {
   def extractAuthority(headers: List[(String, String)]): Option[Uri.Authority] =
     headers.collectFirstSome {
       case (PseudoHeaders.AUTHORITY, value) =>
-        Uri.fromString(value).toOption.flatMap(_.authority)
+        Uri.Authority.fromString(value).toOption
       case (_, _) => None
     }
 
@@ -136,9 +135,9 @@ private[h2] object PseudoHeaders {
   ): Option[Response[fs2.Pure]] = {
     // TODO Duplicate Check
     val statusO =
-      findWithNoDuplicates(headers.toList)(_._1 === PseudoHeaders.STATUS)
-        .map(_._2)
-        .flatMap(Status.fromString(_).toOption)
+      findWithNoDuplicates(headers.toList)(_._1 === PseudoHeaders.STATUS).map(_._2).flatMap {
+        Status.fromString(_).toOption
+      }
     val h = Headers(
       headers
         .filterNot(t => t._1 == PseudoHeaders.STATUS)
