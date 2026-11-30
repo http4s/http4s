@@ -48,10 +48,16 @@ import scala.concurrent.duration._
 private[server] object ServerHelpers extends ServerHelpersPlatform {
 
   private val serverFailure =
-    Response(Status.InternalServerError).putHeaders(`Content-Length`.zero)
+    Response(
+      Status.InternalServerError,
+      headers = Headers(`Content-Length`.zero),
+    )
 
   private val badRequest =
-    Response(Status.BadRequest).putHeaders(`Content-Length`.zero)
+    Response(
+      Status.BadRequest,
+      headers = Headers(`Content-Length`.zero),
+    )
 
   private val httpVersionNotSupported =
     Response(
@@ -456,7 +462,16 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
       isShuttingDown <- shutdown.isShuttingDown
       connection <- prepareConnection(req, isShuttingDown = isShuttingDown)
       date <- HttpDate.current[F].map(Date(_))
-    } yield resp.withHeaders(Headers(date, connection) ++ resp.headers)
+      // since it's the http/1 branch, we pin the http version to 1.0 or 1.1,
+      // as it might get accidentally overridden by the requests' http version
+      // while handling that request
+      httpVersion = resp.httpVersion match {
+        case HttpVersion.`HTTP/1.0` => HttpVersion.`HTTP/1.0`
+        case _ => HttpVersion.`HTTP/1.1`
+      }
+    } yield resp
+      .withHeaders(Headers(date, connection) ++ resp.headers)
+      .withHttpVersion(httpVersion)
 
   private[internal] def prepareConnection[F[_]](req: Request[F], isShuttingDown: Boolean)(implicit
       F: MonadThrow[F]
