@@ -134,8 +134,12 @@ private[ember] object Util extends UtilPlatform {
 
     httpVersion match {
       case HttpVersion.`HTTP/1.0` => hasConnection(keepAliveCi.toString)
-      case HttpVersion.`HTTP/1.1` => !hasConnection(closeCi.toString)
-      case _ => sys.error("unsupported http version")
+
+      // RFC 9110 §6.2: a server SHOULD process the HTTP/1.x (for x >=1) requests as HTTP/1.1,
+      // as it's the highest minor version within that major version to which Ember is conformant.
+      case HttpVersion(1, _) => !hasConnection(closeCi.toString)
+
+      case hv => throw EmberException.UnsupportedHttpVersion(hv)
     }
   }
 
