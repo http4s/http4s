@@ -234,6 +234,31 @@ class EmberServerSuite extends Http4sSuite {
     }
   }
 
+  test("HTTP/2 request preserves authority") {
+    import org.http4s.dsl.io._
+
+    val app = HttpRoutes
+      .of[IO] { case req =>
+        Ok(s"authority=${req.uri.authority} version=${req.httpVersion}")
+      }
+      .orNotFound
+    val server = EmberServerBuilder
+      .default[IO]
+      .withPort(port"0")
+      .withHttp2
+      .withHttpApp(app)
+      .build
+    val client = EmberClientBuilder.default[IO].withHttp2.build
+
+    (server, client).tupled.use { case (server, client) =>
+      val uri = url(server.addressIp4s)
+      val req = Request[IO](uri = uri).withAttribute(Http2PriorKnowledge, ())
+      client
+        .expect[String](req)
+        .assertEquals(s"authority=${uri.authority} version=${HttpVersion.`HTTP/2`}")
+    }
+  }
+
   private val http2 =
     (
       EmberServerBuilder.default[IO].withPort(port"0").withHttp2.withHttpApp(service).build,
