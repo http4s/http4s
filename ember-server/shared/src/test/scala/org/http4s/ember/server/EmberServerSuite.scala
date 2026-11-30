@@ -19,17 +19,23 @@ package org.http4s.ember.server
 import cats.effect._
 import cats.syntax.all._
 import com.comcast.ip4s._
-import fs2.Stream
+import fs2.{Chunk, Stream}
 import fs2.io.net.BindException
 import fs2.io.net.ConnectException
+import fs2.io.net.Network
+import fs2.io.net.Socket
 import org.http4s._
 import org.http4s.client.Client
 import org.http4s.ember.client.EmberClientBuilder
 import org.http4s.ember.core.EmberException
+import org.http4s.ember.core.Encoder
+import org.http4s.ember.core.Parser
+import org.http4s.ember.core.h2.Preface
 import org.http4s.h2.H2Keys.Http2PriorKnowledge
 import org.http4s.headers.Connection
 import org.http4s.implicits._
 import org.http4s.server.Server
+import scodec.bits.ByteVector
 
 import scala.concurrent.duration._
 
@@ -70,6 +76,24 @@ class EmberServerSuite extends Http4sSuite {
     ).build
 
   private val client = ResourceFunFixture(EmberClientBuilder.default[IO].build)
+
+  private class SocketClient(socket: Socket[IO]) {
+    private val clientChunkSize = 32 * 1024
+
+    def send(data: ByteVector): IO[Unit] =
+      socket.write(Chunk.byteVector(data))
+
+    def sendRequest(req: Request[IO]): IO[Unit] =
+      socket.writes(Encoder.reqToBytes(req)).compile.drain
+
+    def fetchResponse: IO[Response[IO]] =
+      Parser.Response
+        .parser[IO](Int.MaxValue)(Array.emptyByteArray, socket.read(clientChunkSize))
+        .map(_._1)
+  }
+
+  private def socketClient(address: SocketAddress[Host]) =
+    Network[IO].connect(address).map(new SocketClient(_))
 
   private def server(receiveBufferSize: Int = 256 * 1024) = ResourceFunFixture(
     EmberServerBuilder
@@ -286,4 +310,39 @@ class EmberServerSuite extends Http4sSuite {
     }
   }
 
+  server().test("HTTP/1.2 requests get processed as HTTP/1.1") { server =>
+    val req =
+      Request[IO](Method.POST, uri = url(server.addressIp4s, path = "/echo"))
+        .withEntity("Ping")
+        .withHttpVersion(HttpVersion(1, 2))
+
+    val clientResource = socketClient(server.addressIp4s)
+
+    clientResource
+      .use(client =>
+        for {
+          _ <- client.sendRequest(req)
+          resp <- client.fetchResponse
+          _ = assertEquals(resp.httpVersion, HttpVersion.`HTTP/1.1`)
+          _ = assertEquals(resp.headers.get[Connection].exists(_.hasClose), false)
+          _ <- resp.as[String].assertEquals("Ping")
+        } yield ()
+      )
+  }
+
+  server().test("HTTP/2 prior-knowledge preface gets 505 when H2 isn't enabled") { server =>
+    val clientResource = socketClient(server.addressIp4s)
+
+    clientResource
+      .use(client =>
+        for {
+          _ <- client.send(Preface.clientBV)
+          resp <- client.fetchResponse
+          _ = assertEquals(resp.httpVersion, HttpVersion.`HTTP/1.1`)
+          _ = assertEquals(resp.status, Status.HttpVersionNotSupported)
+          _ = assert(resp.headers.get[Connection].exists(_.hasClose))
+          _ <- resp.body.compile.drain
+        } yield ()
+      )
+  }
 }
