@@ -86,7 +86,9 @@ sealed trait Message[F[_]] extends Media[F] { self =>
 
   // Body methods
 
-  /** Replace the body of this message with a new body
+  /** Replaces the body of this message with a new one produced by the [[EntityEncoder]],
+    * overriding the existing `Content-Length` and `Transfer-Encoding` headers, and adds
+    * the encoder's headers.
     *
     * @param b body to attach to this method
     * @param w [[EntityEncoder]] with which to convert the body to an [[EntityBody]]
@@ -96,21 +98,25 @@ sealed trait Message[F[_]] extends Media[F] { self =>
   def withEntity[T](b: T)(implicit w: EntityEncoder[F, T]): Self = {
     val entity = w.toEntity(b)
 
-    val hsBase = headers ++ w.headers
-    val cl: Option[`Content-Length`] = entity.length match {
-      case Some(l) =>
-        `Content-Length`
-          .fromLong(l)
-          .fold(
-            _ => {
-              Message.logger
-                .warn(s"Attempt to provide a negative content length of $l")
-                .unsafeRunSync()
-              None
-            },
-            Some(_),
-          )
-      case None => None
+    val hsBase = {
+      val preparedHeaders = headers.transform(
+        _.filterNot(h => `Content-Length`.name == h.name || `Transfer-Encoding`.name == h.name)
+      )
+
+      preparedHeaders ++ w.headers
+    }
+
+    val cl: Option[`Content-Length`] = entity.length.flatMap { l =>
+      `Content-Length`
+        .fromLong(l)
+        .fold(
+          _ =>
+            Message.logger
+              .warn(s"Attempt to provide a negative content length of $l")
+              .as(None)
+              .unsafeRunSync(),
+          Some(_),
+        )
     }
 
     change(body = entity.body, headers = cl.fold(hsBase)(hsBase.withContentLength))
