@@ -69,6 +69,6 @@ object EmberException {
   private[ember] final case class UnsupportedHttpVersion(version: HttpVersion)
       extends EmberException
       with NoStackTrace {
-    override def getMessage: String = s"Unsupported HTTP version found: ${version.show}"
+    override def getMessage: String = show"Unsupported HTTP version found: $version"
   }
 }
