@@ -543,8 +543,8 @@ class MessageSuite extends Http4sSuite {
   }
 
   test("toStrict should remove the sole chunked transfer encoding") {
-    val msg = Stream.chunk(Chunk.array("42".getBytes(StandardCharsets.UTF_8))).covary[IO]
-    val baseMsg = Response[IO](status = Status.BadRequest).withEntity(msg)
+    val body = Stream.chunk(Chunk.array("42".getBytes(StandardCharsets.UTF_8))).covary[IO]
+    val baseMsg = Response[IO](status = Status.BadRequest).withEntity(body)
 
     for {
       strictReq <- baseMsg.toStrict(Some(1 << 4))
@@ -554,11 +554,11 @@ class MessageSuite extends Http4sSuite {
   }
 
   test("toStrict should keep the non-chunked transfer encoding") {
-    val msg = Stream.chunk(Chunk.array("42".getBytes(StandardCharsets.UTF_8))).covary[IO]
+    val body = Stream.chunk(Chunk.array("42".getBytes(StandardCharsets.UTF_8))).covary[IO]
     val encodingHeader = `Transfer-Encoding`(TransferCoding.gzip, TransferCoding.chunked)
     val baseMsg =
       Response[IO](status = Status.BadRequest)
-        .withEntity(msg)
+        .withEntity(body)
         .putHeaders(encodingHeader)
 
     for {
