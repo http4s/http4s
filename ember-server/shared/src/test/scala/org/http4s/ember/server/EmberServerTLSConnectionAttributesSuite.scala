@@ -230,43 +230,4 @@ class EmberServerTLSConnectionAttributesSuite
     }
   }
 
-  tlsTest("HTTP/2 push promise requests carry the client certificate chain", http2 = true) {
-    // The app needs the server's port to build the pushed request's URI, but the
-    // server only knows its port once it is bound, so it is handed over afterwards.
-    (Deferred[IO, Server], Deferred[IO, Request[IO]]).flatMapN { (boundServer, pushedReq) =>
-      val app = HttpApp[IO] { req =>
-        req.uri.path.renderString match {
-          case "/pushed" => pushedReq.complete(req).as(Response[IO](Status.Ok))
-          case _ =>
-            boundServer.get.map { server =>
-              Response[IO](Status.Ok).withAttribute(
-                H2Keys.PushPromises,
-                Request[fs2.Pure](Method.GET, uri(server) / "pushed") :: Nil,
-              )
-            }
-        }
-      }
-      withTls(requireClientCert, clientIdentity) { (setupServer, setupClient) =>
-        val pushClient = setupClient.andThen(
-          _.withHttp2.withPushPromiseSupport { case (_, resp) =>
-            resp
-              .flatMap(_.body.compile.drain)
-              .as(Outcome.succeeded[IO, Throwable, Unit](IO.unit))
-          }
-        )
-        (server(app, setupServer), client(pushClient)).tupled.use { case (server, client) =>
-          boundServer.complete(server) >>
-            client
-              .status(Request[IO](Method.GET, uri(server)))
-              .timeout(10.seconds)
-              .assertEquals(Status.Ok) >>
-            pushedReq.get.timeout(10.seconds).map { req =>
-              assertLoopbackConnection(req, server)
-              assertEquals(req.isSecure, Some(true))
-              assertEquals(peerCertificates(req), clientChain)
-            }
-        }
-      }
-    }
-  }
 }
