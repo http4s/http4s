@@ -286,7 +286,7 @@ sealed trait Message[F[_]] extends Media[F] { self =>
     }
 
     withLimit(body).compile.to(Chunk).map { chunk =>
-      val strict = withBodyStream(Stream.chunk(chunk)).removeHeader[`Content-Length`]
+      val strict = withBodyStream(Stream.chunk(chunk))
       val hasNonChunkedEncoding = headers.get[`Transfer-Encoding`].exists(_.hasNonChunked)
 
       // RFC 9112 §6.2: a sender MUST NOT send a Content-Length in any message
@@ -295,7 +295,7 @@ sealed trait Message[F[_]] extends Media[F] { self =>
       // as the body isn't chunked and there's nothing to decode.
       // If any other coding is present, we don't decode the body, so we can't remove that coding.
       if (hasNonChunkedEncoding)
-        strict
+        strict.removeHeader[`Content-Length`]
       else {
         val newCl = `Content-Length`.unsafeFromLong(chunk.size.toLong)
         strict.transformHeaders(_.withContentLength(newCl))
