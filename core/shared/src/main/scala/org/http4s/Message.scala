@@ -87,7 +87,7 @@ sealed trait Message[F[_]] extends Media[F] { self =>
   // Body methods
 
   /** Replaces the body of this message with a new one produced by the [[EntityEncoder]],
-    * overriding the existing `Content-Length` and `Transfer-Encoding` headers, and adds
+    * removing the existing `Content-Length` and `Transfer-Encoding` headers, and adds
     * the encoder's headers.
     *
     * @param b body to attach to this method
