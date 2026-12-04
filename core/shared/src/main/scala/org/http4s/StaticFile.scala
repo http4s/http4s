@@ -21,7 +21,6 @@ import cats.Functor
 import cats.MonadError
 import cats.MonadThrow
 import cats.Semigroup
-import cats.data.NonEmptyList
 import cats.data.OptionT
 import cats.effect.Sync
 import cats.effect.SyncIO
@@ -109,7 +108,7 @@ object StaticFile {
             lastmod.map(`Last-Modified`(_)),
             nameToContentType(url.getPath),
             if (len >= 0) `Content-Length`.unsafeFromLong(len)
-            else `Transfer-Encoding`(TransferCoding.chunked.pure[NonEmptyList]),
+            else `Transfer-Encoding`.chunked,
           )
 
           F.blocking(urlConn.getInputStream)

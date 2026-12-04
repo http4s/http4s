@@ -21,10 +21,14 @@ import cats.data.NonEmptyList
 import cats.effect.IO
 import cats.syntax.all._
 import com.comcast.ip4s._
+import fs2.Chunk
 import fs2.Pure
+import fs2.Stream
 import org.http4s.headers.Authorization
 import org.http4s.headers.Cookie
+import org.http4s.headers.`Content-Length`
 import org.http4s.headers.`Content-Type`
+import org.http4s.headers.`Transfer-Encoding`
 import org.http4s.headers.`X-Forwarded-For`
 import org.http4s.multipart.Boundary
 import org.http4s.multipart.Multipart
@@ -32,6 +36,8 @@ import org.http4s.multipart.Part
 import org.http4s.syntax.all._
 import org.typelevel.ci._
 import org.typelevel.vault._
+
+import java.nio.charset.StandardCharsets
 
 class MessageSuite extends Http4sSuite {
   private val local = SocketAddress(ipv4"127.0.0.1", port"8080")
@@ -513,5 +519,52 @@ class MessageSuite extends Http4sSuite {
     assert(
       Request[IO](method = Method.POST, headers = Headers("Idempotency-Key" -> "123")).isIdempotent
     )
+  }
+
+  test("withEntity should replace the original Content-Length and Transfer-Encoding headers") {
+    val baseMsg = Response[IO](Status.Ok).putHeaders(`Transfer-Encoding`(TransferCoding.gzip))
+
+    val body = "42"
+    val strictMsg = baseMsg.withEntity(body)
+
+    assertEquals(strictMsg.headers.get[`Content-Length`].map(_.length), Some(2L))
+    assertEquals(strictMsg.headers.contains[`Transfer-Encoding`], false)
+
+    val newBody = body * 42
+    val streamedBody =
+      Stream.chunk(Chunk.array(newBody.getBytes(StandardCharsets.UTF_8))).covary[IO]
+    val streamedMsg = strictMsg.withEntity(streamedBody)
+
+    assertEquals(streamedMsg.headers.contains[`Content-Length`], false)
+    assertEquals(
+      streamedMsg.headers.get[`Transfer-Encoding`],
+      Some(`Transfer-Encoding`.chunked),
+    )
+  }
+
+  test("toStrict should remove the sole chunked transfer encoding") {
+    val body = Stream.chunk(Chunk.array("42".getBytes(StandardCharsets.UTF_8))).covary[IO]
+    val baseMsg = Response[IO](status = Status.BadRequest).withEntity(body)
+
+    for {
+      strictReq <- baseMsg.toStrict(Some(1 << 4))
+      _ = assert(!strictReq.headers.contains[`Transfer-Encoding`])
+      _ = assertEquals(strictReq.headers.get[`Content-Length`].map(_.length), Some(2L))
+    } yield ()
+  }
+
+  test("toStrict should keep the non-chunked transfer encoding") {
+    val body = Stream.chunk(Chunk.array("42".getBytes(StandardCharsets.UTF_8))).covary[IO]
+    val encodingHeader = `Transfer-Encoding`(TransferCoding.gzip, TransferCoding.chunked)
+    val baseMsg =
+      Response[IO](status = Status.BadRequest)
+        .withEntity(body)
+        .putHeaders(encodingHeader)
+
+    for {
+      strictReq <- baseMsg.toStrict(Some(1 << 4))
+      _ = assert(!strictReq.headers.contains[`Content-Length`])
+      _ = assertEquals(strictReq.headers.get[`Transfer-Encoding`], Some(encodingHeader))
+    } yield ()
   }
 }
