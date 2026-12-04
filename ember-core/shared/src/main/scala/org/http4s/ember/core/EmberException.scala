@@ -17,6 +17,7 @@
 package org.http4s.ember.core
 
 import cats.syntax.all._
+import org.http4s.HttpVersion
 
 import java.time.Instant
 import scala.concurrent.duration.Duration
@@ -65,4 +66,9 @@ object EmberException {
     override def getMessage: String = s"Timed out waiting for request headers after $duration"
   }
 
+  private[ember] final case class UnsupportedHttpVersion(version: HttpVersion)
+      extends EmberException
+      with NoStackTrace {
+    override def getMessage: String = show"Unsupported HTTP version found: $version"
+  }
 }
