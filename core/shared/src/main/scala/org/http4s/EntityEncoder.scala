@@ -18,7 +18,6 @@ package org.http4s
 
 import cats.Contravariant
 import cats.Show
-import cats.data.NonEmptyList
 import cats.effect.Sync
 import cats.syntax.all._
 import fs2.Chunk
@@ -134,7 +133,7 @@ object EntityEncoder {
           case Some(transferCoding) if transferCoding.hasChunked =>
             W.headers
           case _ =>
-            W.headers.add(`Transfer-Encoding`(TransferCoding.chunked.pure[NonEmptyList]))
+            W.headers.add(`Transfer-Encoding`.chunked)
         }
     }
 
@@ -167,7 +166,7 @@ object EntityEncoder {
     * the content length without running the stream.
     */
   implicit def entityBodyEncoder[F[_]]: EntityEncoder[F, EntityBody[F]] =
-    encodeBy(`Transfer-Encoding`(TransferCoding.chunked.pure[NonEmptyList])) { body =>
+    encodeBy(`Transfer-Encoding`.chunked) { body =>
       Entity(body, None)
     }
 
@@ -183,7 +182,7 @@ object EntityEncoder {
 
   // TODO if Header moves to Entity, can add a Content-Disposition with the filename
   implicit def pathEncoder[F[_]: Files]: EntityEncoder[F, fs2.io.file.Path] =
-    encodeBy[F, fs2.io.file.Path](`Transfer-Encoding`(TransferCoding.chunked)) { p =>
+    encodeBy[F, fs2.io.file.Path](`Transfer-Encoding`.chunked) { p =>
       Entity(Files[F].readAll(p))
     }
 

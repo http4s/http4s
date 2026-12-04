@@ -63,12 +63,10 @@ class EntityEncoderSpec extends Http4sSuite {
     ) {
       trait Foo
       implicit val FooEncoder: EntityEncoder[IO, Foo] =
-        EntityEncoder.encodeBy[IO, Foo](`Transfer-Encoding`(TransferCoding.chunked))(_ =>
-          Entity.empty
-        )
+        EntityEncoder.encodeBy[IO, Foo](`Transfer-Encoding`.chunked)(_ => Entity.empty)
       EntityEncoder[IO, Stream[IO, Foo]].headers.get[`Transfer-Encoding`] match {
         case Some(coding: `Transfer-Encoding`) =>
-          assertEquals(coding, `Transfer-Encoding`(TransferCoding.chunked))
+          assertEquals(coding, `Transfer-Encoding`.chunked)
         case _ => fail("Match failed")
       }
     }
@@ -77,7 +75,7 @@ class EntityEncoderSpec extends Http4sSuite {
       assertEquals(
         EntityEncoder[IO, EntityBody[IO]].headers.get[`Transfer-Encoding`],
         Some(
-          `Transfer-Encoding`(TransferCoding.chunked)
+          `Transfer-Encoding`.chunked
         ),
       )
     }

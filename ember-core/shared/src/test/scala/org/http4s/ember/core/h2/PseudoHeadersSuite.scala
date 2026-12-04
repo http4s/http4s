@@ -25,7 +25,7 @@ class PseudoHeadersSuite extends Http4sSuite {
 
   val connectionHeaders: List[Header.ToRaw] = List(
     Connection.close,
-    `Transfer-Encoding`(NonEmptyList.of(TransferCoding.chunked)),
+    `Transfer-Encoding`.chunked,
     Upgrade(NonEmptyList.of(Protocol(ci"name", None))),
     `Keep-Alive`.unsafeApply(Some(100L), None, List.empty),
     "Proxy-Connection" -> "keep-alive",

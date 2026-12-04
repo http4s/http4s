@@ -86,7 +86,9 @@ sealed trait Message[F[_]] extends Media[F] { self =>
 
   // Body methods
 
-  /** Replace the body of this message with a new body
+  /** Replaces the body of this message with a new one produced by the [[EntityEncoder]],
+    * removing the existing `Content-Length` and `Transfer-Encoding` headers, and adds
+    * the encoder's headers.
     *
     * @param b body to attach to this method
     * @param w [[EntityEncoder]] with which to convert the body to an [[EntityBody]]
@@ -96,21 +98,25 @@ sealed trait Message[F[_]] extends Media[F] { self =>
   def withEntity[T](b: T)(implicit w: EntityEncoder[F, T]): Self = {
     val entity = w.toEntity(b)
 
-    val hsBase = headers ++ w.headers
-    val cl: Option[`Content-Length`] = entity.length match {
-      case Some(l) =>
-        `Content-Length`
-          .fromLong(l)
-          .fold(
-            _ => {
-              Message.logger
-                .warn(s"Attempt to provide a negative content length of $l")
-                .unsafeRunSync()
-              None
-            },
-            Some(_),
-          )
-      case None => None
+    val hsBase = {
+      val preparedHeaders = headers.transform(
+        _.filterNot(h => `Content-Length`.name == h.name || `Transfer-Encoding`.name == h.name)
+      )
+
+      preparedHeaders ++ w.headers
+    }
+
+    val cl: Option[`Content-Length`] = entity.length.flatMap { l =>
+      `Content-Length`
+        .fromLong(l)
+        .fold(
+          _ =>
+            Message.logger
+              .warn(s"Attempt to provide a negative content length of $l")
+              .as(None)
+              .unsafeRunSync(),
+          Some(_),
+        )
     }
 
     change(body = entity.body, headers = cl.fold(hsBase)(hsBase.withContentLength))
@@ -252,11 +258,11 @@ sealed trait Message[F[_]] extends Media[F] { self =>
     */
   override def covary[F2[x] >: F[x]]: SelfF[F2] = this.asInstanceOf[SelfF[F2]]
 
-  /** Compiles the body stream to a single chunk and sets it as the
-    * body. Replaces any `Transfer-Encoding: chunked` with a
-    * `Content-Length` header. It is the caller's responsibility to
-    * assure there is enough memory to materialize the entity body and
-    * control the time limits of that materialization.
+  /** Compiles the body stream to a single chunk and sets it as the body.
+    * Replaces `Transfer-Encoding: chunked` with the `Content-Length` header,
+    * when it is the only coding present. It is the caller's responsibility to assure
+    * there is enough memory to materialize the entity body and control
+    * the time limits of that materialization.
     *
     * @param maxBytes maximum length of the entity stream. If the stream
     *                 exceeds the limit then processing fails with the [[Message.EntityStreamException]].
@@ -280,8 +286,20 @@ sealed trait Message[F[_]] extends Media[F] { self =>
     }
 
     withLimit(body).compile.to(Chunk).map { chunk =>
-      withBodyStream(Stream.chunk(chunk))
-        .transformHeaders(_.withContentLength(`Content-Length`.unsafeFromLong(chunk.size.toLong)))
+      val strict = withBodyStream(Stream.chunk(chunk))
+      val hasNonChunkedEncoding = headers.get[`Transfer-Encoding`].exists(_.hasNonChunked)
+
+      // RFC 9112 §6.2: a sender MUST NOT send a Content-Length in any message
+      // that contains a Transfer-Encoding header field.
+      // Thus, it's legit to replace `Transfer-Encoding: chunked` with the `Content-Length`,
+      // as the body isn't chunked and there's nothing to decode.
+      // If any other coding is present, we don't decode the body, so we can't remove that coding.
+      if (hasNonChunkedEncoding)
+        strict.removeHeader[`Content-Length`]
+      else {
+        val newCl = `Content-Length`.unsafeFromLong(chunk.size.toLong)
+        strict.transformHeaders(_.withContentLength(newCl))
+      }
     }
   }
 }
