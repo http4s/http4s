@@ -325,6 +325,7 @@ final class EmberClientBuilder[F[_]: Async: Network] private (
           settings,
           checkEndpointIdentification,
           serverNameIndication,
+          additionalSocketOptions,
         )
       }
     } yield {
