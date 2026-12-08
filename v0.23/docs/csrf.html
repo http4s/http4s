@@ -237,7 +237,7 @@
 //   `` = HttpVersion(major = 1, minor = 1),
 //   `` = Headers(Content-Length: 0),
 //   `` = Stream(..),
-//   `` = org.typelevel.vault.Vault@74d58544
+//   `` = org.typelevel.vault.Vault@1f9cd3b8
 // )</span></code></pre>
         <p>That didn&#39;t do all that much. Lets build out our CSRF Middleware by creating a <code>CSRFBuilder</code></p>
         <pre class="keep-together pdf epub"><code class="nohighlight"><span class="keyword">val</span><span> </span><span class="identifier">cookieName</span><span> = </span><span class="string-literal">&quot;csrf-token&quot;</span><span>
@@ -259,9 +259,9 @@
 </span><span class="comment">// resp: Response[IO] = (
 //   `` = Status(code = 200),
 //   `` = HttpVersion(major = 1, minor = 1),
-//   `` = Headers(Content-Length: 0, Set-Cookie: csrf-token=09A1FC80D3C0D20E5B5113BAB3F8F9ADA1EB7C35EA55E6042DAB9D23577AE7A3-1796657253341-70E3B31DEFF65848F6564E6213696428B0A03D1D; Domain=localhost; Path=/; SameSite=Lax; HttpOnly),
+//   `` = Headers(Content-Length: 0, Set-Cookie: csrf-token=946FAD450CB73C8294F4BA3258EDDA201B31F8E774635862CCC6360BBBB24FAC-1796718607721-AF4745B944BD6D751343BE2CC4818B061DEE49A2; Domain=localhost; Path=/; SameSite=Lax; HttpOnly),
 //   `` = Stream(..),
-//   `` = org.typelevel.vault.Vault@75f3f2c4
+//   `` = org.typelevel.vault.Vault@554a9d57
 // )</span></code></pre>
         <p>Notice how the response has the CSRF cookies added. How easy was
         that? And, as described in <a href="middleware.html">Middleware</a>, services and middleware can be
@@ -277,7 +277,7 @@
         <pre><code class="nohighlight"><span class="keyword">val</span><span> </span><span class="identifier">cookie</span><span> = </span><span class="identifier">resp</span><span>.</span><span class="identifier">cookies</span><span>.</span><span class="identifier">head</span><span>
 </span><span class="comment">// cookie: ResponseCookie = ResponseCookie(
 //   name = &quot;csrf-token&quot;,
-//   content = &quot;09A1FC80D3C0D20E5B5113BAB3F8F9ADA1EB7C35EA55E6042DAB9D23577AE7A3-1796657253341-70E3B31DEFF65848F6564E6213696428B0A03D1D&quot;,
+//   content = &quot;946FAD450CB73C8294F4BA3258EDDA201B31F8E774635862CCC6360BBBB24FAC-1796718607721-AF4745B944BD6D751343BE2CC4818B061DEE49A2&quot;,
 //   expires = None,
 //   maxAge = None,
 //   domain = Some(value = &quot;localhost&quot;),
@@ -296,18 +296,18 @@
 //   `` = POST,
 //   `` = Uri(scheme = None, authority = None, path = /, query = , fragment = None),
 //   `` = HttpVersion(major = 1, minor = 1),
-//   `` = Headers(Origin: http://localhost, X-Csrf-Token: 09A1FC80D3C0D20E5B5113BAB3F8F9ADA1EB7C35EA55E6042DAB9D23577AE7A3-1796657253341-70E3B31DEFF65848F6564E6213696428B0A03D1D, Cookie: csrf-token=09A1FC80D3C0D20E5B5113BAB3F8F9ADA1EB7C35EA55E6042DAB9D23577AE7A3-1796657253341-70E3B31DEFF65848F6564E6213696428B0A03D1D),
+//   `` = Headers(Origin: http://localhost, X-Csrf-Token: 946FAD450CB73C8294F4BA3258EDDA201B31F8E774635862CCC6360BBBB24FAC-1796718607721-AF4745B944BD6D751343BE2CC4818B061DEE49A2, Cookie: csrf-token=946FAD450CB73C8294F4BA3258EDDA201B31F8E774635862CCC6360BBBB24FAC-1796718607721-AF4745B944BD6D751343BE2CC4818B061DEE49A2),
 //   `` = Stream(..),
-//   `` = org.typelevel.vault.Vault@50b4faef
+//   `` = org.typelevel.vault.Vault@6bcefd40
 // )
 </span><span class="keyword">val</span><span> </span><span class="identifier">validateResp</span><span> =
   </span><span class="identifier">csrf</span><span>.</span><span class="identifier">validate</span><span>()(</span><span class="identifier">service</span><span>.</span><span class="identifier">orNotFound</span><span>)(</span><span class="identifier">dummyPostRequest</span><span>).</span><span class="identifier">unsafeRunSync</span><span>()
 </span><span class="comment">// validateResp: Response[IO] = (
 //   `` = Status(code = 200),
 //   `` = HttpVersion(major = 1, minor = 1),
-//   `` = Headers(Content-Length: 0, Set-Cookie: csrf-token=09A1FC80D3C0D20E5B5113BAB3F8F9ADA1EB7C35EA55E6042DAB9D23577AE7A3-1796657253362-E519295EFB9765D48A03292BBB4C10F4355376A3; Domain=localhost; Path=/; SameSite=Lax; HttpOnly),
+//   `` = Headers(Content-Length: 0, Set-Cookie: csrf-token=946FAD450CB73C8294F4BA3258EDDA201B31F8E774635862CCC6360BBBB24FAC-1796718607741-D410361BF1452CF503B8F422EEAFD987991D100C; Domain=localhost; Path=/; SameSite=Lax; HttpOnly),
 //   `` = Stream(..),
-//   `` = org.typelevel.vault.Vault@69b0130f
+//   `` = org.typelevel.vault.Vault@229c2cdd
 // )</span></code></pre>
 
         
