@@ -73,14 +73,25 @@ class EmberClientSocketOptionsSuite extends Http4sSuite with EmberClientSocketOp
   }
 
   private def prepareHttp2Client =
-    Network[IO].tlsContext.systemResource.map(tls =>
-      new H2Client[IO](
-        Duration.Inf,
-        H2Frame.Settings.ConnectionSettings.default,
-        tls,
-        Ref.unsafe(Map.empty),
-        (_, _) => IO.pure(Outcome.canceled),
-        NoOpFactory[IO].getLogger,
+    Resource.eval(
+      IO(
+        new H2Client[IO](
+          idleTimeout = Duration.Inf,
+          localSettings = H2Frame.Settings.ConnectionSettings.default,
+          // Yeah, `null`, I know. _But_ this test calls createSocket with useTLS = false,
+          // so H2Client never _actually_ reads this value.
+          //
+          // Creating a real TLSContext via e.g. `Network[IO].tlsContext.systemResource` requires
+          // linking s2n and OpenSSL on Native, although the test only inspects TCP socket options.
+          //
+          // TLSContext is sealed, so fs2's public API does not let us supply a no-op implementation instead.
+          //
+          // Example failure: https://github.com/http4s/http4s/actions/runs/48270244200/job/148186117532?
+          tls = null,
+          connections = Ref.unsafe(Map.empty),
+          onPushPromise = (_, _) => IO.pure(Outcome.canceled),
+          logger = NoOpFactory[IO].getLogger,
+        )
       )
     )
 
@@ -89,6 +100,10 @@ class EmberClientSocketOptionsSuite extends Http4sSuite with EmberClientSocketOp
   ): Resource[IO, Socket[IO]] =
     for {
       listener <- Network[IO].bind(SocketAddress(ip"127.0.0.1", port"0"))
-      socket <- connect(Request[IO](uri = Uri.unsafeFromString(s"http://${listener.address}/")))
-    } yield socket
+      // We need to acquire server-side socket. If we don't Node.js hangs during cleanup
+      // Example failure: https://github.com/http4s/http4s/actions/runs/48270244200/job/148186117468
+      server = listener.accept.head.compile.resource.lastOrError
+      client = connect(Request[IO](uri = Uri.unsafeFromString(s"http://${listener.address}/")))
+      sockets <- (server, client).parTupled
+    } yield sockets._2
 }
