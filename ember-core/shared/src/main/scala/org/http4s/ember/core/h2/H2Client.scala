@@ -90,6 +90,7 @@ private[ember] class H2Client[F[_]](
       priorKnowledge: Boolean,
       enableEndpointValidation: Boolean,
       enableServerNameIndication: Boolean,
+      additionalSocketOptions: List[SocketOption],
   ): F[H2Connection[F]] =
     connections.get.map(_.get(key).map(_._1)).flatMap {
       case Some(connection) => Applicative[F].pure(connection)
@@ -100,6 +101,7 @@ private[ember] class H2Client[F[_]](
           priorKnowledge,
           enableEndpointValidation,
           enableServerNameIndication,
+          additionalSocketOptions,
         ).allocated.flatMap(tup =>
           connections
             .modify { map =>
@@ -126,8 +128,16 @@ private[ember] class H2Client[F[_]](
       priorKnowledge: Boolean,
       enableEndpointValidation: Boolean,
       enableServerNameIndication: Boolean,
+      additionalSocketOptions: List[SocketOption],
   ): Resource[F, H2Connection[F]] =
-    createSocket(key, useTLS, priorKnowledge, enableEndpointValidation, enableServerNameIndication)
+    createSocket(
+      key,
+      useTLS,
+      priorKnowledge,
+      enableEndpointValidation,
+      enableServerNameIndication,
+      additionalSocketOptions,
+    )
       .flatMap {
         case (socket, Http2) => fromSocket(ByteVector.empty, socket, key)
         case (_, Http1) => Resource.eval(InvalidSocketType().raiseError)
@@ -141,9 +151,10 @@ private[ember] class H2Client[F[_]](
       priorKnowledge: Boolean,
       enableEndpointValidation: Boolean,
       enableServerNameIndication: Boolean,
+      additionalSocketOptions: List[SocketOption],
   ): Resource[F, (Socket[F], SocketType)] = for {
     address <- Resource.eval(RequestKey.getAddress(key))
-    baseSocket <- Network[F].connect(address)
+    baseSocket <- Network[F].connect(address, additionalSocketOptions)
     socket <- {
       if (useTLS) {
         val tlsParams = Util.mkClientTLSParameters(
@@ -287,6 +298,7 @@ private[ember] class H2Client[F[_]](
       req: Request[F],
       enableEndpointValidation: Boolean,
       enableServerNameIndication: Boolean,
+      additionalSocketOptions: List[SocketOption],
   ): Resource[F, Response[F]] = {
     // Host And Port are required
     val key = H2Client.RequestKey.fromRequest(req)
@@ -308,6 +320,7 @@ private[ember] class H2Client[F[_]](
           priorKnowledge,
           enableEndpointValidation,
           enableServerNameIndication,
+          additionalSocketOptions,
         )
       )
       // Stream Order Must Be Correct, so we must grab the global lock
@@ -345,6 +358,7 @@ private[ember] object H2Client {
       settings: H2Frame.Settings.ConnectionSettings = defaultSettings,
       enableEndpointValidation: Boolean,
       enableServerNameIndication: Boolean,
+      additionalSocketOptions: List[SocketOption],
   ): Resource[F, TinyClient[F] => TinyClient[F]] =
     for {
       mapH2 <- Resource.make {
@@ -377,11 +391,21 @@ private[ember] object H2Client {
       val socketTypeF = if (priorKnowledge) Some(Http2).pure[F] else socketMap.get.map(_.get(key))
       Resource.eval(socketTypeF).flatMap {
         case Some(Http2) =>
-          h2.runHttp2Only(req, enableEndpointValidation, enableServerNameIndication)
+          h2.runHttp2Only(
+            req,
+            enableEndpointValidation,
+            enableServerNameIndication,
+            additionalSocketOptions,
+          )
         case Some(Http1) => http1Client(req)
         case _ =>
           (
-            h2.runHttp2Only(req, enableEndpointValidation, enableServerNameIndication) <*
+            h2.runHttp2Only(
+              req,
+              enableEndpointValidation,
+              enableServerNameIndication,
+              additionalSocketOptions,
+            ) <*
               Resource.eval(socketMap.update(s => s + (key -> Http2)))
           ).handleErrorWith[org.http4s.Response[F]] {
             case InvalidSocketType() | MissingHost() | MissingPort() =>
