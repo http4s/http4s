@@ -21,7 +21,8 @@ import cats.effect.Concurrent
 import cats.effect.IO
 import cats.syntax.all._
 import fs2._
-import org.http4s.headers.{`Content-Length`, `Transfer-Encoding`}
+import org.http4s.headers.`Content-Length`
+import org.http4s.headers.`Transfer-Encoding`
 import org.http4s.syntax.literals._
 
 class EncoderSuite extends Http4sSuite {
@@ -243,7 +244,7 @@ class EncoderSuite extends Http4sSuite {
     Helpers.encodeRequestRig(req).assertEquals(expected)
   }
 
-  test("reqToBytes should not add Content-Length: 0 to a chunked request with an empty body") {
+  test("reqToBytes should not add 'Content-Length: 0' to a chunked request with an empty body") {
     val req = Request[IO](Method.POST)
       .putHeaders(`Transfer-Encoding`.chunked)
 
@@ -277,7 +278,7 @@ class EncoderSuite extends Http4sSuite {
     Helpers.encodeResponseRig(resp).assertEquals(expected)
   }
 
-  test("respToBytes should encode an empty body as a chunked body when Transfer-Encoding is set") {
+  test("respToBytes should not add 'Content-Length: 0' to a chunked response with an empty body") {
     val resp = Response[IO](Status.Ok)
       .putHeaders(`Transfer-Encoding`.chunked)
 

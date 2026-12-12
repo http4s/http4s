@@ -74,10 +74,12 @@ private[ember] object Encoder {
 
       if (!chunked && !appliedContentLength && isEmptyBody && !skipFramingHeader) {
         stringBuilder.append(zeroContentLengthRaw).append(CRLF)
+        ()
       } else if (!chunked && !appliedContentLength && !skipFramingHeader) {
         stringBuilder.append(chunkedTransferEncodingHeaderRaw).append(CRLF)
         chunked = true
       }
+
       // Final CRLF terminates headers and signals body to follow.
       stringBuilder.append(CRLF)
       stringBuilder.toString.getBytes(StandardCharsets.ISO_8859_1)
@@ -131,8 +133,10 @@ private[ember] object Encoder {
 
         def isEmptyBody = req.body eq EmptyBody
         def isNoPayloadMethod = NoPayloadMethods.contains(req.method)
+
         if (!chunked && !appliedContentLength && isEmptyBody && !isNoPayloadMethod) {
           stringBuilder.append(zeroContentLengthRaw).append(CRLF)
+          ()
         } else if (!chunked && !appliedContentLength && !isNoPayloadMethod) {
           stringBuilder.append(chunkedTransferEncodingHeaderRaw).append(CRLF)
           chunked = true
