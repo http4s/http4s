@@ -21,6 +21,7 @@ import cats.effect.Concurrent
 import cats.effect.IO
 import cats.syntax.all._
 import fs2._
+import org.http4s.headers.`Content-Length`
 import org.http4s.syntax.literals._
 
 class EncoderSuite extends Http4sSuite {
@@ -219,6 +220,44 @@ class EncoderSuite extends Http4sSuite {
       |Expires: Wed, 21 Oct 2015 07:28:00 GMT
       |
       |""".stripMargin
+
+    Helpers.encodeResponseRig(resp).assertEquals(expected)
+  }
+
+  test("reqToBytes should not emit the Content-Length header when Transfer-Encoding is set") {
+    val req = Request[IO](Method.POST)
+      .withEntity(Stream.chunk[IO, String](Chunk("a")))
+      .putHeaders(`Content-Length`(1L))
+
+    val expected =
+      """POST / HTTP/1.1
+        |Content-Type: text/plain; charset=UTF-8
+        |Transfer-Encoding: chunked
+        |
+        |1
+        |a
+        |0
+        |
+        |""".stripMargin
+
+    Helpers.encodeRequestRig(req).assertEquals(expected)
+  }
+
+  test("respToBytes should not emit the Content-Length header when Transfer-Encoding is set") {
+    val resp = Response[IO](Status.Ok)
+      .withEntity(Stream.chunk[IO, String](Chunk("a")))
+      .putHeaders(`Content-Length`(1L))
+
+    val expected =
+      """HTTP/1.1 200 OK
+        |Content-Type: text/plain; charset=UTF-8
+        |Transfer-Encoding: chunked
+        |
+        |1
+        |a
+        |0
+        |
+        |""".stripMargin
 
     Helpers.encodeResponseRig(resp).assertEquals(expected)
   }
