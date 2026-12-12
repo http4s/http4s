@@ -21,6 +21,7 @@ import cats.effect._
 import cats.effect.kernel.Resource
 import cats.syntax.all._
 import com.comcast.ip4s._
+import fs2.Pure
 import fs2.Stream
 import fs2.io.net._
 import fs2.io.net.tls._
@@ -33,6 +34,7 @@ import org.http4s.ember.core.Read
 import org.http4s.ember.core.Util._
 import org.http4s.headers.Connection
 import org.http4s.headers.Date
+import org.http4s.headers.`Content-Length`
 import org.http4s.server.ServerRequestKeys
 import org.http4s.websocket.WebSocketContext
 import org.typelevel.log4cats.Logger
@@ -47,10 +49,23 @@ import scala.concurrent.duration._
 private[server] object ServerHelpers extends ServerHelpersPlatform {
 
   private val serverFailure =
-    Response(Status.InternalServerError).putHeaders(org.http4s.headers.`Content-Length`.zero)
+    Response(
+      Status.InternalServerError,
+      headers = Headers(`Content-Length`.zero),
+    )
 
   private val badRequest =
-    Response(Status.BadRequest).putHeaders(org.http4s.headers.`Content-Length`.zero)
+    Response(
+      Status.BadRequest,
+      headers = Headers(`Content-Length`.zero),
+    )
+
+  private val httpVersionNotSupported =
+    Response[Pure](Status.HttpVersionNotSupported)
+      .withEntity("Supported HTTP versions are HTTP/1.0 and HTTP/1.1.")
+
+  private val httpVersionNotSupportedNoBody =
+    httpVersionNotSupported.withBodyStream(EmptyBody)
 
   def server[F[_]](
       host: Option[Host],
@@ -405,14 +420,27 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
     for {
       tmp <- parseWithHeaderTimeout
       (req, drain) = tmp
-      attributes <- requestVaultFor(socket)
-      resp <- httpApp
-        .run(req.withAttributes(attributes))
-        .recover { case Parser.HeaderP.ParseHeadersError(_) =>
-          badRequest.covary[F]
-        }
-        .handleErrorWith(errorHandler)
-        .handleError(_ => serverFailure.covary[F])
+      resp <- req.httpVersion match {
+        case HttpVersion(1, _) =>
+          requestVaultFor(socket).flatMap(vault =>
+            httpApp
+              .run(req.withAttributes(vault))
+              .recover { case Parser.HeaderP.ParseHeadersError(_) =>
+                badRequest.covary[F]
+              }
+              .handleErrorWith(errorHandler)
+              .handleError(_ => serverFailure.covary[F])
+          )
+
+        case _ =>
+          val resp =
+            if (req.method == Method.HEAD)
+              httpVersionNotSupportedNoBody
+            else
+              httpVersionNotSupported
+
+          F.pure(resp.covary[F])
+      }
     } yield (req, resp, drain)
   }
 
@@ -438,9 +466,26 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
   ): F[Response[F]] =
     for {
       isShuttingDown <- shutdown.isShuttingDown
-      connection = connectionFor(req.httpVersion, req.headers, isShuttingDown)
+      connection <- prepareConnection(req, isShuttingDown = isShuttingDown)
       date <- HttpDate.current[F].map(Date(_))
-    } yield resp.withHeaders(Headers(date, connection) ++ resp.headers)
+      // since it's the http/1 branch, we pin the http version to 1.0 or 1.1,
+      // as it might get accidentally overridden by the requests' http version
+      // while handling that request
+      httpVersion = resp.httpVersion match {
+        case HttpVersion.`HTTP/1.0` => HttpVersion.`HTTP/1.0`
+        case _ => HttpVersion.`HTTP/1.1`
+      }
+    } yield resp
+      .withHeaders(Headers(date, connection) ++ resp.headers)
+      .withHttpVersion(httpVersion)
+
+  private[internal] def prepareConnection[F[_]](req: Request[F], isShuttingDown: Boolean)(implicit
+      F: MonadThrow[F]
+  ): F[Connection] =
+    F.catchNonFatal(connectionFor(req.httpVersion, req.headers, shuttingDown = isShuttingDown))
+      .recover { case EmberException.UnsupportedHttpVersion(_) =>
+        Connection.close
+      }
 
   private[internal] def runConnection[F[_]: Async](
       socket: Socket[F],
