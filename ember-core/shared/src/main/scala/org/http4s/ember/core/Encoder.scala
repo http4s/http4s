@@ -72,9 +72,8 @@ private[ember] object Encoder {
           resp.status == Status.NoContent ||
           resp.status == Status.NotModified
 
-      if (!appliedContentLength && isEmptyBody && !skipFramingHeader) {
+      if (!chunked && !appliedContentLength && isEmptyBody && !skipFramingHeader) {
         stringBuilder.append(zeroContentLengthRaw).append(CRLF)
-        chunked = false
       } else if (!chunked && !appliedContentLength && !skipFramingHeader) {
         stringBuilder.append(chunkedTransferEncodingHeaderRaw).append(CRLF)
         chunked = true
@@ -132,9 +131,8 @@ private[ember] object Encoder {
 
         def isEmptyBody = req.body eq EmptyBody
         def isNoPayloadMethod = NoPayloadMethods.contains(req.method)
-        if (!appliedContentLength && isEmptyBody && !isNoPayloadMethod) {
+        if (!chunked && !appliedContentLength && isEmptyBody && !isNoPayloadMethod) {
           stringBuilder.append(zeroContentLengthRaw).append(CRLF)
-          chunked = false
         } else if (!chunked && !appliedContentLength && !isNoPayloadMethod) {
           stringBuilder.append(chunkedTransferEncodingHeaderRaw).append(CRLF)
           chunked = true
