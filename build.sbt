@@ -1040,6 +1040,12 @@ def http4sCrossProject(name: String, crossType: CrossType) =
       Test / nativeBrewFormulas ++= {
         if (sys.env.contains("DEVSHELL_DIR")) Set.empty else Set("s2n")
       },
+      // On Linux, the Nix devshell's linker cannot find dependencies of shared libraries on its own
+      Test / nativeConfig ~= { config =>
+        sys.env.get("DEVSHELL_DIR").filter(_ => scala.util.Properties.isLinux).fold(config) { dir =>
+          config.withLinkingOptions(config.linkingOptions :+ s"-Wl,-rpath-link,$dir/lib")
+        }
+      },
       Test / envVars += "S2N_DONT_MLOCK" -> "1",
     )
     .enablePlugins(Http4sPlugin)
