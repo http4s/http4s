@@ -77,7 +77,9 @@ sealed trait Message[+F[_]] extends Media[F] { self =>
 
   // Body methods
 
-  /** Replace the body of this message with a new body
+  /** Replaces the body of this message with a new one produced by the [[EntityEncoder]],
+    * removing the existing `Content-Length` and `Transfer-Encoding` headers, and adds
+    * the encoder's headers.
     *
     * @param b body to attach to this method
     * @param w [[EntityEncoder]] with which to convert the body to an [[Entity]]
@@ -87,12 +89,20 @@ sealed trait Message[+F[_]] extends Media[F] { self =>
   def withEntity[F1[x] >: F[x], T](b: T)(implicit w: EntityEncoder[F1, T]): SelfF[F1] = {
     val entity = w.toEntity(b)
 
-    val hsBase = headers ++ w.headers
-    val cl: Option[`Content-Length`] = entity.length.flatMap(
+    val hsBase = {
+      val preparedHeaders = headers.transform(
+        _.filterNot(h => `Content-Length`.name == h.name || `Transfer-Encoding`.name == h.name)
+      )
+
+      preparedHeaders ++ w.headers
+    }
+
+    val cl: Option[`Content-Length`] = entity.length.flatMap(l =>
       `Content-Length`
-        .fromLong(_)
+        .fromLong(l)
         .toOption
     )
+
     change(entity = entity, headers = cl.fold(hsBase)(hsBase.withContentLength))
   }
 
@@ -236,11 +246,11 @@ sealed trait Message[+F[_]] extends Media[F] { self =>
   def mapK[F2[x] >: F[x], G[_]](f: F2 ~> G): SelfF[G] =
     self.change(entity = entity.translate(f))
 
-  /** Compiles the body stream to a single chunk and sets it as the
-    * body. Replaces any `Transfer-Encoding: chunked` with a
-    * `Content-Length` header. It is the caller's responsibility to
-    * assure there is enough memory to materialize the entity body and
-    * control the time limits of that materialization.
+  /** Compiles the body stream to a single chunk and sets it as the body.
+    * Replaces `Transfer-Encoding: chunked` with the `Content-Length` header,
+    * when it is the only coding present. It is the caller's responsibility to assure
+    * there is enough memory to materialize the entity body and control
+    * the time limits of that materialization.
     *
     * @param maxBytes maximum length of the entity stream. If the stream
     *                 exceeds the limit then processing fails with the [[Message.EntityStreamException]].
@@ -265,24 +275,29 @@ sealed trait Message[+F[_]] extends Media[F] { self =>
         entityBody
     }
 
+    def hasNonChunkedEncoding = headers.get[`Transfer-Encoding`].exists(_.hasNonChunked)
+
+    // RFC 9112 §6.2: a sender MUST NOT send a Content-Length in any message
+    // that contains a Transfer-Encoding header field.
+    // Thus, it's legit to replace `Transfer-Encoding: chunked` with the `Content-Length`,
+    // as the body isn't chunked and there's nothing to decode.
+    // If any other coding is present, we don't decode the body, so we can't remove that coding.
+    def withContentLengthAdjusted(msg: SelfF[Pure], length: Long): SelfF[Pure] =
+      if (hasNonChunkedEncoding)
+        msg.removeHeader[`Content-Length`]
+      else
+        msg.transformHeaders(_.withContentLength(`Content-Length`.unsafeFromLong(length)))
+
     entity match {
       case Entity.Empty =>
         F.pure(self.withEntity(Entity.Empty))
       case entity @ Entity.Strict(bytes) =>
-        F.pure(
-          self
-            .withEntity(entity)
-            .transformHeaders(
-              _.withContentLength(`Content-Length`.unsafeFromLong(bytes.size))
-            )
-        )
+        val strict = self.withEntity(entity)
+        F.pure(withContentLengthAdjusted(strict, bytes.size))
       case Entity.Streamed(body, _) =>
         withLimit(body).covary[F1].compile.to(ByteVector).map { byteVector =>
-          self
-            .withEntity(Entity.strict(byteVector))
-            .transformHeaders(
-              _.withContentLength(`Content-Length`.unsafeFromLong(byteVector.size))
-            )
+          val strict = self.withEntity(Entity.strict(byteVector))
+          withContentLengthAdjusted(strict, byteVector.size)
         }
     }
   }

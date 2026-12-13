@@ -28,7 +28,7 @@ class TransferEncodingSuite extends HeaderLaws {
 
   test("render should include all the encodings") {
     assertEquals(
-      `Transfer-Encoding`(TransferCoding.chunked).renderString,
+      `Transfer-Encoding`.chunked.renderString,
       "Transfer-Encoding: chunked",
     )
     assertEquals(

@@ -22,6 +22,7 @@ import cats.effect.kernel.Resource
 import cats.syntax.all._
 import com.comcast.ip4s._
 import fs2.Chunk
+import fs2.Pure
 import fs2.Stream
 import fs2.io.net._
 import fs2.io.net.tls._
@@ -35,6 +36,7 @@ import org.http4s.ember.core.Read
 import org.http4s.ember.core.Util._
 import org.http4s.headers.Connection
 import org.http4s.headers.Date
+import org.http4s.headers.`Content-Length`
 import org.http4s.server.ServerRequestKeys
 import org.http4s.websocket.WebSocketContext
 import org.typelevel.log4cats.Logger
@@ -49,10 +51,23 @@ import scala.concurrent.duration._
 private[server] object ServerHelpers extends ServerHelpersPlatform {
 
   private val serverFailure =
-    Response(Status.InternalServerError).putHeaders(org.http4s.headers.`Content-Length`.zero)
+    Response(
+      Status.InternalServerError,
+      headers = Headers(`Content-Length`.zero),
+    )
 
   private val badRequest =
-    Response(Status.BadRequest).putHeaders(org.http4s.headers.`Content-Length`.zero)
+    Response(
+      Status.BadRequest,
+      headers = Headers(`Content-Length`.zero),
+    )
+
+  private val httpVersionNotSupported =
+    Response[Pure](Status.HttpVersionNotSupported)
+      .withEntity("Supported HTTP versions are HTTP/1.0 and HTTP/1.1.")
+
+  private val httpVersionNotSupportedNoBody =
+    httpVersionNotSupported.withEntity(Entity.Empty)
 
   def server[F[_]](
       host: Option[Host],
@@ -105,7 +120,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
       requestHeaderReceiveTimeout: Duration,
       idleTimeout: Duration,
       logger: Logger[F],
-      createRequestVault = true,
+      requestVaultFor = mkRequestVault[F](_),
       webSocketKey,
       http2 = http2,
       requestLineParseErrorHandler,
@@ -174,7 +189,9 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
       requestHeaderReceiveTimeout: Duration,
       idleTimeout: Duration,
       logger: Logger[F],
-      createRequestVault = false,
+      // Unix sockets have no IP addresses for ConnectionInfo. This also leaves out
+      // SecureSession, even with TLS.
+      requestVaultFor = (_: Socket[F]) => Vault.empty.pure[F],
       webSocketKey,
       http2 = http2,
       requestLineParseErrorHandler,
@@ -202,13 +219,32 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
       requestHeaderReceiveTimeout: Duration,
       idleTimeout: Duration,
       logger: Logger[F],
-      createRequestVault: Boolean,
+      requestVaultFor: Socket[F] => F[Vault],
       webSocketKey: Key[WebSocketContext[F]],
       http2: Option[Http2Support[F]],
       requestLineParseErrorHandler: Throwable => F[Response[F]],
       maxHeaderSizeErrorHandler: EmberException.MessageTooLong => F[Response[F]],
       webSocketHelpers: WebSocketHelpers,
   ): Stream[F, Nothing] = {
+    // Built once per connection and shared across streams; see H2Server.fromSocket
+    def runH2Connection(h2: Http2Support[F], socket: Socket[F]): Stream[F, Nothing] =
+      Stream
+        .eval(requestVaultFor(socket))
+        .flatMap { connectionAttributes =>
+          Stream.resource(
+            h2.fromSocket(
+              socket,
+              httpApp,
+              requestHeaderReceiveTimeout,
+              idleTimeout,
+              maxHeaderSize,
+              logger,
+              connectionAttributes,
+            )
+          )
+        }
+        .drain
+
     val streams: Stream[F, Stream[F, Nothing]] = server
       .interruptWhen(shutdown.signal.attempt)
       .map { connect =>
@@ -222,18 +258,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
               (alpn, http2) match {
                 case (Some("h2"), Some(h2)) =>
                   Stream.exec(h2.requireConnectionPreface(socket, idleTimeout)) ++
-                    Stream
-                      .resource(
-                        h2.fromSocket(
-                          socket,
-                          httpApp,
-                          requestHeaderReceiveTimeout,
-                          idleTimeout,
-                          maxHeaderSize,
-                          logger,
-                        )
-                      )
-                      .drain
+                    runH2Connection(h2, socket)
                 case (Some(_), _) =>
                   // SSL Connection, not h2, will be http/1.1 but thats not how types align
                   // Prior Knowledge is only allowed over clear where application
@@ -248,7 +273,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
                     httpApp,
                     errorHandler,
                     onWriteFailure,
-                    createRequestVault,
+                    requestVaultFor,
                     webSocketKey,
                     ByteVector.empty,
                     requestLineParseErrorHandler,
@@ -271,7 +296,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
                         httpApp,
                         errorHandler,
                         onWriteFailure,
-                        createRequestVault,
+                        requestVaultFor,
                         webSocketKey,
                         bv, // Pass read bytes we thought might be the prelude
                         requestLineParseErrorHandler,
@@ -280,18 +305,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
                         shutdown,
                       ).drain
                     case Right(_) =>
-                      Stream
-                        .resource(
-                          h2.fromSocket(
-                            socket,
-                            httpApp,
-                            requestHeaderReceiveTimeout,
-                            idleTimeout,
-                            maxHeaderSize,
-                            logger,
-                          )
-                        )
-                        .drain
+                      runH2Connection(h2, socket)
                   }
                 // Since its not enabled, run connection normally.
                 case (None, None) =>
@@ -305,7 +319,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
                     httpApp,
                     errorHandler,
                     onWriteFailure,
-                    createRequestVault,
+                    requestVaultFor,
                     webSocketKey,
                     ByteVector.empty,
                     requestLineParseErrorHandler,
@@ -391,7 +405,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
       httpApp: HttpApp[F],
       errorHandler: Throwable => F[Response[F]],
       socket: Socket[F],
-      createRequestVault: Boolean,
+      requestVaultFor: Socket[F] => F[Vault],
   )(implicit F: Temporal[F], D: Defer[F]): F[(Request[F], Response[F], Drain[F])] = {
 
     val parse = Parser.Request.parser(maxHeaderSize)(head, read)
@@ -408,14 +422,27 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
     for {
       tmp <- parseWithHeaderTimeout
       (req, drain) = tmp
-      requestVault <- if (createRequestVault) mkRequestVault(socket) else Vault.empty.pure[F]
-      resp <- httpApp
-        .run(req.withAttributes(requestVault))
-        .recover { case Parser.HeaderP.ParseHeadersError(_) =>
-          badRequest.covary[F]
-        }
-        .handleErrorWith(errorHandler)
-        .handleError(_ => serverFailure)
+      resp <- req.httpVersion match {
+        case HttpVersion(1, _) =>
+          requestVaultFor(socket).flatMap(vault =>
+            httpApp
+              .run(req.withAttributes(vault))
+              .recover { case Parser.HeaderP.ParseHeadersError(_) =>
+                badRequest.covary[F]
+              }
+              .handleErrorWith(errorHandler)
+              .handleError(_ => serverFailure.covary[F])
+          )
+
+        case _ =>
+          val resp =
+            if (req.method == Method.HEAD)
+              httpVersionNotSupportedNoBody
+            else
+              httpVersionNotSupported
+
+          F.pure(resp.covary[F])
+      }
     } yield (req, resp, drain)
   }
 
@@ -470,9 +497,26 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
   ): F[Response[F]] =
     for {
       isShuttingDown <- shutdown.isShuttingDown
-      connection = connectionFor(req.httpVersion, req.headers, isShuttingDown)
+      connection <- prepareConnection(req, isShuttingDown = isShuttingDown)
       date <- HttpDate.current[F].map(Date(_))
-    } yield resp.withHeaders(Headers(date, connection) ++ resp.headers)
+      // since it's the http/1 branch, we pin the http version to 1.0 or 1.1,
+      // as it might get accidentally overridden by the requests' http version
+      // while handling that request
+      httpVersion = resp.httpVersion match {
+        case HttpVersion.`HTTP/1.0` => HttpVersion.`HTTP/1.0`
+        case _ => HttpVersion.`HTTP/1.1`
+      }
+    } yield resp
+      .withHeaders(Headers(date, connection) ++ resp.headers)
+      .withHttpVersion(httpVersion)
+
+  private[internal] def prepareConnection[F[_]](req: Request[F], isShuttingDown: Boolean)(implicit
+      F: MonadThrow[F]
+  ): F[Connection] =
+    F.catchNonFatal(connectionFor(req.httpVersion, req.headers, shuttingDown = isShuttingDown))
+      .recover { case EmberException.UnsupportedHttpVersion(_) =>
+        Connection.close
+      }
 
   private[internal] def runConnection[F[_]: Async](
       socket: Socket[F],
@@ -484,7 +528,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
       httpApp: HttpApp[F],
       errorHandler: Throwable => F[org.http4s.Response[F]],
       onWriteFailure: (Option[Request[F]], Response[F], Throwable) => F[Unit],
-      createRequestVault: Boolean,
+      requestVaultFor: Socket[F] => F[Vault],
       webSocketKey: Key[WebSocketContext[F]],
       initialBuffer: ByteVector,
       requestLineParseErrorHandler: Throwable => F[Response[F]],
@@ -526,7 +570,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
             httpApp,
             errorHandler,
             socket,
-            createRequestVault,
+            requestVaultFor,
           )
         }
 
@@ -602,9 +646,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
   private def mkSecureSession[F[_]: Applicative](socket: Socket[F]) =
     socket match {
       case socket: TLSSocket[F] =>
-        socket.session
-          .map(parseSSLSession(_))
-          .map(Vault.empty.insert(ServerRequestKeys.SecureSession, _))
+        readSecureSession(socket).map(Vault.empty.insert(ServerRequestKeys.SecureSession, _))
       case _ =>
         Vault.empty.pure[F]
     }

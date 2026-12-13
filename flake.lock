@@ -90,11 +90,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1794854436,
-        "narHash": "sha256-f38gpEXUY2rZML6uB10Ih9yjyPGQSKzc33QxYwBNG9A=",
+        "lastModified": 1796227390,
+        "narHash": "sha256-XhCZ9FWnu2XfNzn5/lVwlGqv1xQ+iMzKNZ0gnG2oQ00=",
         "owner": "typelevel",
         "repo": "typelevel-nix",
-        "rev": "ae7b671ce16f935f8659078ef8e9f4c1c6786efe",
+        "rev": "99c6ed8041357449a78c61d366e2f8b20d54fb7b",
         "type": "github"
       },
       "original": {
