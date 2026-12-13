@@ -17,13 +17,138 @@
 package org.http4s.ember.core.h2
 
 import cats.effect._
+import cats.effect.std.Queue
+import cats.effect.std.Semaphore
+import com.comcast.ip4s._
+import fs2.Chunk
+import fs2.Pipe
 import fs2.Stream
+import fs2.concurrent.SignallingRef
+import fs2.io.net.Socket
+import fs2.io.net.SocketOption
 import org.http4s.Http4sSuite
+import org.typelevel.log4cats.noop.NoOpFactory
 import scodec.bits.ByteVector
 
+import scala.concurrent.duration.Duration
 import scala.concurrent.duration.DurationInt
 
 trait H2Suite extends Http4sSuite {
+
+  private val fixtureAddr = SocketAddress(ip"127.0.0.1", port"0")
+
+  private def fixtureSocket(
+      bytes: ByteVector,
+      recorded: Ref[IO, ByteVector],
+      eof: Boolean,
+  ): IO[Socket[IO]] =
+    Ref[IO].of(bytes).map { ref =>
+      new Socket[IO] {
+        def read(maxBytes: Int): IO[Option[Chunk[Byte]]] =
+          ref.modify { bv =>
+            if (bv.isEmpty) (bv, if (eof) IO.none else IO.never)
+            else {
+              val (h, t) = bv.splitAt(maxBytes.toLong)
+              (t, IO.some(Chunk.byteVector(h)))
+            }
+          }.flatten
+        // Implement only as necessary...
+        def endOfInput: IO[Unit] = ???
+        def endOfOutput: IO[Unit] = ???
+        def isOpen: IO[Boolean] = ???
+        def localAddress: IO[SocketAddress[IpAddress]] = ???
+        def peerAddress: GenSocketAddress = ???
+        def readN(numBytes: Int): IO[Chunk[Byte]] = ???
+        def reads: Stream[IO, Byte] = ???
+        def remoteAddress: IO[SocketAddress[IpAddress]] = ???
+        def write(bytes: Chunk[Byte]): IO[Unit] =
+          recorded.update(_ ++ bytes.toByteVector)
+        def writes: Pipe[IO, Byte, Nothing] = ???
+        def address: GenSocketAddress = ???
+        def getOption[A](key: SocketOption.Key[A]): IO[Option[A]] = ???
+        def setOption[A](key: SocketOption.Key[A], value: A): IO[Unit] = ???
+        def supportedOptions: IO[Set[SocketOption.Key[_]]] = ???
+      }
+    }
+
+  protected def mkConnection(
+      localSettings: H2Frame.Settings.ConnectionSettings,
+      input: ByteVector,
+      initialConnectionWindowSize: Int,
+  ): IO[H2Connection[IO]] =
+    Ref[IO]
+      .of(ByteVector.empty)
+      .flatMap(
+        mkConnection(
+          localSettings,
+          input,
+          Duration.Inf,
+          _,
+          initialConnectionWindowSize = initialConnectionWindowSize,
+        )
+      )
+
+  protected def mkConnection(
+      localSettings: H2Frame.Settings.ConnectionSettings,
+      input: ByteVector,
+      writes: Ref[IO, ByteVector],
+  ): IO[H2Connection[IO]] =
+    mkConnection(localSettings, input, Duration.Inf, writes)
+
+  protected def mkConnection(
+      localSettings: H2Frame.Settings.ConnectionSettings,
+      input: ByteVector,
+      idleTimeout: Duration,
+      writes: Ref[IO, ByteVector],
+      remoteSettings: H2Frame.Settings.ConnectionSettings =
+        H2Frame.Settings.ConnectionSettings.default,
+      connectionType: H2Connection.ConnectionType = H2Connection.ConnectionType.Server,
+      initialConnectionWindowSize: Int =
+        H2Frame.Settings.ConnectionSettings.default.initialWindowSize.windowSize,
+      eof: Boolean = true,
+  ): IO[H2Connection[IO]] =
+    for {
+      socket <- fixtureSocket(input, writes, eof)
+      mapRef <- Ref[IO].of(Map.empty[Int, H2Stream[IO]])
+      stateRef <- H2Connection.initState[IO](
+        remoteSettings,
+        localSettings.initialWindowSize,
+      )
+      pendingReadCredit <- SignallingRef[IO, Int](0)
+      writeWindow <- H2Connection.PermitPool.init[IO](initialConnectionWindowSize)
+      maxConcurrentStreams <- H2Connection.PermitPool.init[IO](
+        H2Frame.Settings.ConnectionSettings.default.maxConcurrentStreams.value.toInt
+      )
+      outgoing <- Queue.unbounded[IO, EncodableH2Frame]
+      created <- Queue.unbounded[IO, Int]
+      closed <- Queue.unbounded[IO, Int]
+      hpack <- Hpack.create[IO](
+        localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize)
+      )
+      lock <- Semaphore[IO](1)
+      ack <- Deferred[IO, Either[Throwable, H2Frame.Settings.ConnectionSettings]]
+      logger <- NoOpFactory[IO].fromClass(classOf[H2Suite])
+    } yield new H2Connection[IO](
+      fixtureAddr,
+      connectionType,
+      Duration.Inf,
+      idleTimeout,
+      localSettings,
+      mapRef,
+      stateRef,
+      pendingReadCredit,
+      writeWindow,
+      maxConcurrentStreams,
+      outgoing,
+      created,
+      closed,
+      hpack,
+      lock.permit,
+      ack,
+      ByteVector.empty,
+      socket,
+      logger,
+    )
 
   protected def drainOutgoing(
       h2: H2Connection[IO],
