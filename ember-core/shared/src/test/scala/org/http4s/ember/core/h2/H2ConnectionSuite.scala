@@ -860,4 +860,21 @@ class H2ConnectionSuite extends H2Suite {
       } yield assertEquals(takenPermits, 5)
     )
   }
+
+  test("PermitPool.take does not grant negative permits after a reduction") {
+    TestControl.executeEmbed {
+      for {
+        pool <- H2Connection.PermitPool.init[IO](1)
+        _ <- pool.change(-2)
+        blocked <- pool.take(1).start
+        _ <- IO.sleep(100.millis)
+        available <- pool.available
+        _ <- pool.change(2)
+        taken <- blocked.joinWithNever
+      } yield {
+        assertEquals(available, -1)
+        assertEquals(taken, 1)
+      }
+    }
+  }
 }

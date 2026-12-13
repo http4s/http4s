@@ -329,14 +329,16 @@ private[ember] class H2Client[F[_]](
           additionalSocketOptions,
         )
       )
-      // Stream Order Must Be Correct, so we must grab the global lock
+      _ <- connection.maxConcurrentStreams.use(1)
       stream <- Resource.makeFull[F, H2Stream[F]](poll =>
+        // Lock sending headers, but nothing after
         connection.streamCreateAndHeaders.surround(
           connection.initiateLocalStream.flatTap(stream =>
             poll(stream.sendHeaders(PseudoHeaders.requestToHeaders(req), endStream = false))
               .guaranteeCase {
                 case Outcome.Succeeded(_) => F.unit
-                case _ => connection.mapRef.update(m => m - stream.id)
+                case _ =>
+                  stream.finish(H2Error.Cancel) >> connection.mapRef.update(m => m - stream.id)
               }
           )
         )
