@@ -59,7 +59,7 @@ trait ConnectionAttributesHelpers { self: Http4sSuite =>
 
   protected def uri(server: Server): Uri = {
     val scheme = if (server.isSecure) "https" else "http"
-    Uri.unsafeFromString(s"$scheme://127.0.0.1:${server.addressIp4s.port.value}/")
+    Uri.unsafeFromString(s"$scheme://127.0.0.1:${server.address.port.value}/")
   }
 
   /** Sends `requests` concurrent GETs and returns the server and what the app saw. */
@@ -86,7 +86,7 @@ trait ConnectionAttributesHelpers { self: Http4sSuite =>
 
   protected def assertLoopbackConnection(req: Request[IO], server: Server): Unit = {
     val info = connectionInfo(req)
-    assertEquals(info.local, server.addressIp4s)
+    assertEquals(info.local, server.address)
     assertEquals(info.remote.host, ipv4"127.0.0.1": IpAddress)
     assertEquals(req.remote.map(_.host), Some(ipv4"127.0.0.1": IpAddress))
   }

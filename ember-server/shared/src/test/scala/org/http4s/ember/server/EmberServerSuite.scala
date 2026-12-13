@@ -251,7 +251,7 @@ class EmberServerSuite extends Http4sSuite {
     val client = EmberClientBuilder.default[IO].withHttp2.build
 
     (server, client).tupled.use { case (server, client) =>
-      val uri = url(server.addressIp4s)
+      val uri = url(server.address)
       val req = Request[IO](uri = uri).withAttribute(Http2PriorKnowledge, ())
       client
         .expect[String](req)
@@ -338,11 +338,11 @@ class EmberServerSuite extends Http4sSuite {
 
   server().test("HTTP/1.2 requests get processed as HTTP/1.1") { server =>
     val req =
-      Request[IO](Method.POST, uri = url(server.addressIp4s, path = "/echo"))
+      Request[IO](Method.POST, uri = url(server.address, path = "/echo"))
         .withEntity("Ping")
         .withHttpVersion(HttpVersion(1, 2))
 
-    val clientResource = socketClient(server.addressIp4s)
+    val clientResource = socketClient(server.address)
 
     clientResource
       .use(client =>
@@ -357,7 +357,7 @@ class EmberServerSuite extends Http4sSuite {
   }
 
   server().test("HTTP/2 prior-knowledge preface gets 505 when H2 isn't enabled") { server =>
-    val clientResource = socketClient(server.addressIp4s)
+    val clientResource = socketClient(server.address)
 
     clientResource
       .use(client =>
