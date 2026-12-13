@@ -666,7 +666,8 @@ private[h2] class H2Connection[F[_]](
               val differenceInWindow =
                 newSettings.initialWindowSize.windowSize - s.remoteSettings.initialWindowSize.windowSize
               val differenceInMaxConcurrentStreams =
-                newSettings.maxConcurrentStreams.value - s.remoteSettings.maxConcurrentStreams.value
+                newSettings.maxConcurrentStreams.cappedValue -
+                  s.remoteSettings.maxConcurrentStreams.cappedValue
 
               (
                 s.copy(remoteSettings = newSettings),
