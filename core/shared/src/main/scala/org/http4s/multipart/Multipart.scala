@@ -30,7 +30,7 @@ final case class Multipart[+F[_]](
 
   def headers: Headers =
     Headers(
-      `Transfer-Encoding`(TransferCoding.chunked),
+      `Transfer-Encoding`.chunked,
       `Content-Type`(MediaType.multipartType("form-data", Some(boundary.value))),
     )
 }

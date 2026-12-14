@@ -30,6 +30,8 @@ object `Transfer-Encoding` {
 
   val name: CIString = ci"Transfer-Encoding"
 
+  val chunked: `Transfer-Encoding` = `Transfer-Encoding`(TransferCoding.chunked)
+
   def parse(s: String): ParseResult[`Transfer-Encoding`] =
     ParseResult.fromParser(parser, "Invalid Transfer-Encoding header")(s)
 
@@ -49,6 +51,7 @@ object `Transfer-Encoding` {
 
 final case class `Transfer-Encoding`(values: NonEmptyList[TransferCoding]) {
   def hasChunked: Boolean = values.exists(_ === TransferCoding.chunked)
+  def hasNonChunked: Boolean = values.exists(_ =!= TransferCoding.chunked)
 
   /** Keep transfer codings matching the predicate.  If no values remain,
     * return none
