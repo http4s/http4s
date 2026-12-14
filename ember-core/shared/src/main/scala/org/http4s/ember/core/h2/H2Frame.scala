@@ -555,26 +555,6 @@ private[ember] object H2Frame {
     ): ConnectionSettings =
       settings.list.foldLeft(connectSettings) {
         case (base, setting: SettingsHeaderTableSize) =>
-          /** Ok, so here we would actually need to also update hpack
-            *
-            * To quote:
-            * Multiple updates to the maximum table size can occur between the
-            *   transmission of two header blocks.  In the case that this size is
-            *   changed more than once in this interval, the smallest maximum table
-            *   size that occurs in that interval MUST be signaled in a dynamic table
-            *   size update.  The final maximum size is always signaled, resulting in
-            *   at most two dynamic table size updates.  This ensures that the
-            *   decoder is able to perform eviction based on reductions in dynamic
-            *   table size (see Section 4.3).
-            *
-            *   This mechanism can be used to completely clear entries from the
-            *   dynamic table by setting a maximum size of 0, which can subsequently
-            *   be restored.
-            *
-            * ~~~
-            *
-            * The way I understand it, there can be multiple of HPACK setting updates and it is intentional to use for HPack clearout
-            */
           base.copy(tableSize = setting)
         case (base, setting: SettingsEnablePush) =>
           base.copy(enablePush = setting)

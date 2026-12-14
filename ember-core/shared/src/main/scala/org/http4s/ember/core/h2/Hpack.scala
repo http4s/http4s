@@ -88,7 +88,7 @@ private[h2] object Hpack extends HpackPlatform {
       pendingTableSizeRef.update { currentValue =>
         val incomingMaxSize = math.min(newMaxSize, HeaderTableSizeCap)
         val currentMaxSizeFinalPendingChange =
-          currentValue.fold(tEncoder.getMaxHeaderTableSize)(_.finalPendingChange)
+          currentValue.fold(tEncoder.getMaxHeaderTableSize())(_.finalPendingChange)
         incomingMaxSize != currentMaxSizeFinalPendingChange match {
           case true =>
             PendingTableSizeChange(
@@ -132,7 +132,7 @@ private[h2] object Hpack extends HpackPlatform {
     buffer.result()
   }
 
-  def discardHeaders[F[_]: Sync](
+  private def discardHeaders[F[_]: Sync](
       tDecoder: Decoder,
       bv: ByteVector,
       maxHeaderListSize: Long,
@@ -165,7 +165,7 @@ private[h2] object Hpack extends HpackPlatform {
     }
   }
 
-  def encodeHeaders[F[_]: Sync](
+  private def encodeHeaders[F[_]: Sync](
       tEncoder: Encoder,
       headers: List[(String, String, Boolean)],
       pendingTableSizeChange: Option[PendingTableSizeChange],
