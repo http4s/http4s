@@ -669,15 +669,21 @@ private[h2] class H2Connection[F[_]](
                 (newSettings, differenceInWindow),
               )
             }
-            (settings, differenceInWindow) = t
+            (connectionSettings, differenceInWindow) = t
 
             _ <- mapRef.get.flatMap { map =>
               map.toList.traverse { case (_, stream) =>
                 stream.modifyWriteWindow(differenceInWindow)
               }
             }
-            _ <- offerFrame(H2Frame.Settings.Ack)
-            _ <- settingsAck.complete(Either.right(settings)).void
+            settingsHeaderTableSizes = settings.list.collect {
+              case H2Frame.Settings.SettingsHeaderTableSize(size) =>
+                size.toInt
+            }
+            _ <- offerFrame(
+              EncodableH2Frame.DynamicTableSizeChangeSettingsAck(settingsHeaderTableSizes)
+            )
+            _ <- settingsAck.complete(Either.right(connectionSettings)).void
 
           } yield ()
         }
