@@ -676,12 +676,12 @@ private[h2] class H2Connection[F[_]](
                 stream.modifyWriteWindow(differenceInWindow)
               }
             }
-            settingsHeaderTableSizes = settings.list.collect {
-              case H2Frame.Settings.SettingsHeaderTableSize(size) =>
-                size.toInt
-            }
             _ <- offerFrame(
-              EncodableH2Frame.DynamicTableSizeChangeSettingsAck(settingsHeaderTableSizes)
+              EncodableH2Frame.DynamicTableSizeChangeSettingsAck(
+                settings.list.collect { case H2Frame.Settings.SettingsHeaderTableSize(size) =>
+                  size.toInt
+                }
+              )
             )
             _ <- settingsAck.complete(Either.right(connectionSettings)).void
 
