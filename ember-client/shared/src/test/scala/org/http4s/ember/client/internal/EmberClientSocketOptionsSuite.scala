@@ -27,6 +27,7 @@ import org.http4s.ember.core.h2.H2Frame
 import org.typelevel.log4cats.noop.NoOpFactory
 
 import scala.concurrent.duration.Duration
+import fs2.io.net.tls.TLSContext
 
 class EmberClientSocketOptionsSuite extends Http4sSuite with EmberClientSocketOptionsSuitePlatform {
 
@@ -73,27 +74,19 @@ class EmberClientSocketOptionsSuite extends Http4sSuite with EmberClientSocketOp
   }
 
   private def prepareHttp2Client =
-    Resource.eval(
-      IO(
+    TLSContext.Builder
+      .forAsync[IO]
+      .systemResource
+      .map(tls =>
         new H2Client[IO](
           idleTimeout = Duration.Inf,
           localSettings = H2Frame.Settings.ConnectionSettings.default,
-          // Yeah, `null`, I know. _But_ this test calls createSocket with useTLS = false,
-          // so H2Client never _actually_ reads this value.
-          //
-          // Creating a real TLSContext via e.g. `Network[IO].tlsContext.systemResource` requires
-          // linking s2n and OpenSSL on Native, although the test only inspects TCP socket options.
-          //
-          // TLSContext is sealed, so fs2's public API does not let us supply a no-op implementation instead.
-          //
-          // Example failure: https://github.com/http4s/http4s/actions/runs/48270244200/job/148186117532?
-          tls = null,
+          tls = tls,
           connections = Ref.unsafe(Map.empty),
           onPushPromise = (_, _) => IO.pure(Outcome.canceled),
           logger = NoOpFactory[IO].getLogger,
         )
       )
-    )
 
   private def bindToSocket(
       connect: Request[IO] => Resource[IO, Socket[IO]]
