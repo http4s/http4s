@@ -24,6 +24,8 @@ class UtilSuite extends FunSuite {
 
   private val http10 = HttpVersion.`HTTP/1.0`
   private val http11 = HttpVersion.`HTTP/1.1`
+  private val http12 = HttpVersion(major = 1, minor = 2)
+  private val http2 = HttpVersion.`HTTP/2`
 
   private val close = Header.Raw(ci"connection", "close")
   private val keepAlive = Header.Raw(ci"connection", "keep-alive")
@@ -50,6 +52,22 @@ class UtilSuite extends FunSuite {
 
   test("isKeepAlive: http/1.1, default") {
     assertEquals(Util.isKeepAlive(http11, Headers.empty), true)
+  }
+
+  test("isKeepAlive: http/1.2, connection=close") {
+    assertEquals(Util.isKeepAlive(http12, Headers(close)), false)
+  }
+
+  test("isKeepAlive: http/1.2, connection=keep-alive") {
+    assertEquals(Util.isKeepAlive(http12, Headers(keepAlive)), true)
+  }
+
+  test("isKeepAlive: http/1.2, default") {
+    assertEquals(Util.isKeepAlive(http12, Headers.empty), true)
+  }
+
+  test("isKeepAlive: http/2") {
+    intercept[EmberException.UnsupportedHttpVersion](Util.isKeepAlive(http2, Headers(close)))
   }
 
   test("connectionFor: shutting down, http/1.1, connection=keep-alive") {
