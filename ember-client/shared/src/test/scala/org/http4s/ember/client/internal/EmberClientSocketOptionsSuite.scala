@@ -21,13 +21,13 @@ import cats.syntax.all._
 import com.comcast.ip4s._
 import fs2.io.net.Network
 import fs2.io.net.Socket
+import fs2.io.net.tls.TLSContext
 import org.http4s._
 import org.http4s.ember.core.h2.H2Client
 import org.http4s.ember.core.h2.H2Frame
 import org.typelevel.log4cats.noop.NoOpFactory
 
 import scala.concurrent.duration.Duration
-import fs2.io.net.tls.TLSContext
 
 class EmberClientSocketOptionsSuite extends Http4sSuite with EmberClientSocketOptionsSuitePlatform {
 
