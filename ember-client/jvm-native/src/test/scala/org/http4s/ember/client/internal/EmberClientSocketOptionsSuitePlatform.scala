@@ -22,6 +22,6 @@ import fs2.io.net.SocketOption
 trait EmberClientSocketOptionsSuitePlatform {
   val platformAvailableSocketOptions: List[SocketOption] = List(
     SocketOption.keepAlive(true),
-    SocketOption.noDelay(false),
+    SocketOption.noDelay(true),
   )
 }
