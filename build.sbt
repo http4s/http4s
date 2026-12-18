@@ -624,6 +624,7 @@ lazy val emberCore = libraryCrossProject("ember-core", CrossType.Full)
       ProblemFilters.exclude[Problem](
         "org.http4s.ember.core.h2.H2Connection#State*"
       ),
+      ProblemFilters.exclude[Problem]("org.http4s.ember.core.h2.EncodableH2Frame*"),
     ) ++ {
       if (tlIsScala3.value)
         Seq(

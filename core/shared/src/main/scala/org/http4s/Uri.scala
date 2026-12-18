@@ -302,6 +302,10 @@ object Uri extends UriPlatform {
 
   object Authority {
 
+    /** Decodes the String to a [[Uri.Authority]] using the RFC 3986 uri decoding specification */
+    def fromString(s: String): ParseResult[Authority] =
+      ParseResult.fromParser(Parser.authority(StandardCharsets.UTF_8), "Invalid Authority")(s)
+
     implicit val catsInstancesForHttp4sAuthority
         : Hash[Authority] with Order[Authority] with Show[Authority] =
       new Hash[Authority] with Order[Authority] with Show[Authority] {
