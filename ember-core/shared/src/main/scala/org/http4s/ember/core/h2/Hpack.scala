@@ -20,6 +20,7 @@ import cats.data._
 import cats.effect._
 import cats.syntax.all._
 import org.http4s.ember.core.EmberException
+import org.http4s.ember.core.h2.H2Frame.Settings.ConnectionSettings
 import scodec.bits._
 
 import java.io.ByteArrayOutputStream
@@ -32,21 +33,54 @@ private[h2] trait Hpack[F[_]] {
   def encodeHeaders(headers: NonEmptyList[(String, String, Boolean)]): F[ByteVector]
   def decodeHeaders(bv: ByteVector): F[List[(String, String)]]
   def discardHeaders(bv: ByteVector): F[Unit]
+
+  /** According to the RFC[1] if we get the `SETTINGS_HEADER_TABLE_SIZE` we need to Acknowledge it
+    * and then send the new updated settings in the _next_ headers block[2]
+    *
+    * [1] - https://www.rfc-editor.org/rfc/rfc7541.html#section-4.2
+    * [2]
+    * """
+    * This dynamic table size update MUST occur at the beginning of the first header block
+    *   following the change to the dynamic table size.  In HTTP/2, this follows a settings acknowledgment
+    * """
+    */
+  def updateMaxTableSizeSetting(newMaxSize: Int): F[Unit]
 }
 
 private[h2] object Hpack extends HpackPlatform {
-  def create[F[_]: Async](maxHeaderListSize: Int): F[Hpack[F]] = for {
-    e <- Sync[F].delay(new Encoder(4096))
-    d <- Sync[F].delay(new Decoder(maxHeaderListSize, 4096))
-  } yield new Impl(e, d, maxHeaderListSize.toLong)
+
+  private final case class PendingTableSizes(smallest: Int, latest: Int)
+
+  def create[F[_]: Async](maxHeaderListSize: Int): F[Hpack[F]] = {
+    val initialTableSize = ConnectionSettings.default.tableSize.size
+    for {
+      encoder <- Sync[F].delay(new Encoder(initialTableSize))
+      decoder <- Sync[F].delay(new Decoder(maxHeaderListSize, initialTableSize))
+      pendingSizesRef <- Ref.of[F, Option[PendingTableSizes]](None)
+    } yield new Impl(encoder, decoder, maxHeaderListSize.toLong, pendingSizesRef)
+  }
 
   private class Impl[F[_]: Async](
       tEncoder: Encoder,
       tDecoder: Decoder,
       maxHeaderListSize: Long,
+      pendingSizesRef: Ref[F, Option[PendingTableSizes]],
   ) extends Hpack[F] {
+
+    def updateMaxTableSizeSetting(newMaxSize: Int): F[Unit] =
+      pendingSizesRef.update { pendingSizes =>
+        val cappedNewMaxSize = math.min(newMaxSize, ConnectionSettings.default.tableSize.size)
+        val smallest = pendingSizes
+          .fold(cappedNewMaxSize)(sizes => math.min(sizes.smallest, cappedNewMaxSize))
+        Some(PendingTableSizes(smallest, cappedNewMaxSize))
+      }
+
     def encodeHeaders(headers: NonEmptyList[(String, String, Boolean)]): F[ByteVector] =
-      Hpack.encodeHeaders[F](tEncoder, headers.toList)
+      for {
+        pendingSizes <- pendingSizesRef.getAndSet(None)
+        encodedHeaders <- Hpack.encodeHeaders[F](tEncoder, headers.toList, pendingSizes)
+      } yield encodedHeaders
+
     def decodeHeaders(bv: ByteVector): F[List[(String, String)]] =
       Hpack.decodeHeaders[F](tDecoder, bv, maxHeaderListSize)
     def discardHeaders(bv: ByteVector): F[Unit] =
@@ -72,7 +106,7 @@ private[h2] object Hpack extends HpackPlatform {
     buffer.result()
   }
 
-  def discardHeaders[F[_]: Sync](
+  private def discardHeaders[F[_]: Sync](
       tDecoder: Decoder,
       bv: ByteVector,
       maxHeaderListSize: Long,
@@ -105,11 +139,16 @@ private[h2] object Hpack extends HpackPlatform {
     }
   }
 
-  def encodeHeaders[F[_]: Sync](
+  private def encodeHeaders[F[_]: Sync](
       tEncoder: Encoder,
       headers: List[(String, String, Boolean)],
+      pendingSizes: Option[PendingTableSizes],
   ): F[ByteVector] = Sync[F].delay {
     val os = new ByteVectorOutputStream(1024)
+    pendingSizes.foreach { sizes =>
+      tEncoder.setMaxHeaderTableSize(os, sizes.smallest)
+      tEncoder.setMaxHeaderTableSize(os, sizes.latest)
+    }
     headers.foreach { h =>
       tEncoder.encodeHeader(
         os,

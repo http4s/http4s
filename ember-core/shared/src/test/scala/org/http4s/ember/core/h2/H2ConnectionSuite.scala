@@ -31,6 +31,7 @@ import fs2.io.net.Socket
 import fs2.io.net.SocketOption
 import org.typelevel.ci._
 import org.typelevel.log4cats.noop.NoOpFactory
+import scodec.bits.BitVector
 import scodec.bits.ByteVector
 
 import scala.concurrent.TimeoutException
@@ -199,6 +200,47 @@ class H2ConnectionSuite extends H2Suite {
         }
         state <- stream.state.get
       } yield assertEquals(state.writeWindow, 0)
+    )
+  }
+
+  test("table size change takes effect after the SETTINGS acknowledgment") {
+    val headers = EncodableH2Frame.Headers(
+      1,
+      None,
+      endStream = true,
+      endHeaders = true,
+      NonEmptyList.one((":status", "200", false)),
+    )
+    val input = encode(
+      H2Frame.Settings(0, false, List(H2Frame.Settings.SettingsHeaderTableSize(0)))
+    )
+    val sizeUpdateToZero = BitVector
+      .fromValidBin(
+        "001" + // dynamic table size update
+          "00000" // size: 0
+      )
+      .bytes
+    val indexedStatus200 = BitVector
+      .fromValidBin(
+        "1" + // indexed header
+          "0001000" // static index 8 (:status 200)
+      )
+      .bytes
+
+    for {
+      writes <- Ref[IO].of(ByteVector.empty)
+      h2 <- mkConnection(H2Frame.Settings.ConnectionSettings.default, input, writes)
+      _ <- h2.offerFrame(headers)
+      _ <- h2.readLoop
+      _ <- h2.offerFrame(headers.copy(identifier = 3))
+      frames <- drainOutgoing(h2, writes)
+    } yield assertEquals(
+      frames,
+      Vector(
+        H2Frame.Headers(1, None, true, true, indexedStatus200, None),
+        H2Frame.Settings.Ack,
+        H2Frame.Headers(3, None, true, true, sizeUpdateToZero ++ indexedStatus200, None),
+      ),
     )
   }
 
