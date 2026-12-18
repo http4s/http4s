@@ -88,8 +88,8 @@ class HpackSuite extends Http4sSuite {
 
     for {
       hpack <- Hpack.create[IO](1024)
-      _ <- hpack.storeDynamicTableSizeSettingChangeForNextHeadersEncoding(0)
-      _ <- hpack.storeDynamicTableSizeSettingChangeForNextHeadersEncoding(4096)
+      _ <- hpack.updateMaxTableSizeSetting(0)
+      _ <- hpack.updateMaxTableSizeSetting(4096)
       first <- hpack.encodeHeaders(headers)
       decodedFirst <- hpack.decodeHeaders(first)
       second <- hpack.encodeHeaders(headers)

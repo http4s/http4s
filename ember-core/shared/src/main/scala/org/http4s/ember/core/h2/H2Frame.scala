@@ -57,7 +57,7 @@ private[h2] object EncodableH2Frame {
       extends EncodableH2Frame {
     def toH2Frame[F[_]: Applicative](hpack: Hpack[F]): F[H2Frame] =
       headerTableSizes
-        .traverse_(hpack.storeDynamicTableSizeSettingChangeForNextHeadersEncoding)
+        .traverse_(hpack.updateMaxTableSizeSetting)
         .as(H2Frame.Settings.Ack)
   }
 
