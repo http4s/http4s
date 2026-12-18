@@ -49,14 +49,14 @@ private[h2] trait Hpack[F[_]] {
 
 private[h2] object Hpack extends HpackPlatform {
 
-  private final case class DynamicTableSize(bytes: Int) extends AnyVal
+  private final case class PendingTableSizes(smallest: Int, latest: Int)
 
   def create[F[_]: Async](maxHeaderListSize: Int): F[Hpack[F]] = {
     val initialTableSize = ConnectionSettings.default.tableSize.size
     for {
       encoder <- Sync[F].delay(new Encoder(initialTableSize))
       decoder <- Sync[F].delay(new Decoder(maxHeaderListSize, initialTableSize))
-      pendingSizesRef <- Ref.of[F, List[DynamicTableSize]](Nil)
+      pendingSizesRef <- Ref.of[F, Option[PendingTableSizes]](None)
     } yield new Impl(encoder, decoder, maxHeaderListSize.toLong, pendingSizesRef)
   }
 
@@ -64,20 +64,20 @@ private[h2] object Hpack extends HpackPlatform {
       tEncoder: Encoder,
       tDecoder: Decoder,
       maxHeaderListSize: Long,
-      pendingSizesRef: Ref[F, List[DynamicTableSize]],
+      pendingSizesRef: Ref[F, Option[PendingTableSizes]],
   ) extends Hpack[F] {
 
     def updateMaxTableSizeSetting(newMaxSize: Int): F[Unit] =
       pendingSizesRef.update { pendingSizes =>
-        val cappedNewMaxSize = DynamicTableSize(
-          math.min(newMaxSize, ConnectionSettings.default.tableSize.size)
-        )
-        cappedNewMaxSize :: pendingSizes
+        val cappedNewMaxSize = math.min(newMaxSize, ConnectionSettings.default.tableSize.size)
+        val smallest = pendingSizes
+          .fold(cappedNewMaxSize)(sizes => math.min(sizes.smallest, cappedNewMaxSize))
+        Some(PendingTableSizes(smallest, cappedNewMaxSize))
       }
 
     def encodeHeaders(headers: NonEmptyList[(String, String, Boolean)]): F[ByteVector] =
       for {
-        pendingSizes <- pendingSizesRef.getAndSet(List.empty)
+        pendingSizes <- pendingSizesRef.getAndSet(None)
         encodedHeaders <- Hpack.encodeHeaders[F](tEncoder, headers.toList, pendingSizes)
       } yield encodedHeaders
 
@@ -142,12 +142,12 @@ private[h2] object Hpack extends HpackPlatform {
   private def encodeHeaders[F[_]: Sync](
       tEncoder: Encoder,
       headers: List[(String, String, Boolean)],
-      pendingSizes: List[DynamicTableSize],
+      pendingSizes: Option[PendingTableSizes],
   ): F[ByteVector] = Sync[F].delay {
     val os = new ByteVectorOutputStream(1024)
-    pendingSizes.headOption.foreach { finalSize =>
-      tEncoder.setMaxHeaderTableSize(os, pendingSizes.minBy(_.bytes).bytes)
-      tEncoder.setMaxHeaderTableSize(os, finalSize.bytes)
+    pendingSizes.foreach { sizes =>
+      tEncoder.setMaxHeaderTableSize(os, sizes.smallest)
+      tEncoder.setMaxHeaderTableSize(os, sizes.latest)
     }
     headers.foreach { h =>
       tEncoder.encodeHeader(

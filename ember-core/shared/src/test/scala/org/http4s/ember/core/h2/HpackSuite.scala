@@ -88,6 +88,7 @@ class HpackSuite extends Http4sSuite {
 
     for {
       hpack <- Hpack.create[IO](1024)
+      _ <- hpack.updateMaxTableSizeSetting(128)
       _ <- hpack.updateMaxTableSizeSetting(0)
       _ <- hpack.updateMaxTableSizeSetting(4096)
       first <- hpack.encodeHeaders(headers)
