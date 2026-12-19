@@ -25,33 +25,34 @@ import org.http4s.syntax.header._
 import org.typelevel.ci._
 
 class HeadersSpec extends Http4sSuite {
-  private val clength = `Content-Length`.unsafeFromLong(10)
-  private val raw = Header.Raw(ci"raw-header", "Raw value")
+  private val clHeader = `Content-Length`.unsafeFromLong(10)
+  private val rawHeader = Header.Raw(ci"raw-header", "Raw value")
+  private val cookieHeader = Cookie(RequestCookie("foo", "bar"))
 
-  private val base = Headers(clength, raw)
+  private val baseHs = Headers(clHeader, rawHeader)
 
   test("Headers should Not find a header that isn't there") {
-    assertEquals(base.get[`Content-Type`], None)
+    assertEquals(baseHs.get[`Content-Type`], None)
   }
 
   test("Headers should Find an existing header and return its parsed form") {
-    assertEquals(base.get[`Content-Length`], Some(clength))
-    assertEquals(base.get(ci"raw-header"), Some(NonEmptyList.of(raw)))
+    assertEquals(baseHs.get[`Content-Length`], Some(clHeader))
+    assertEquals(baseHs.get(ci"raw-header"), Some(NonEmptyList.of(rawHeader)))
   }
 
   test("contains") {
-    assert(base.contains[`Content-Length`])
-    assert(!base.contains[`Content-Type`])
+    assert(baseHs.contains[`Content-Length`])
+    assert(!baseHs.contains[`Content-Type`])
   }
 
   test("Headers should Replaces headers") {
     val newlen = `Content-Length`.zero
-    assertEquals(base.put(newlen).get[`Content-Length`], Some(newlen))
+    assertEquals(baseHs.put(newlen).get[`Content-Length`], Some(newlen))
   }
 
   test("Headers should also find headers created raw") {
     val headers: Headers = Headers(
-      Cookie(RequestCookie("foo", "bar")),
+      cookieHeader,
       Header.Raw(ci"Cookie", RequestCookie("baz", "quux").toString),
     )
     assertEquals(headers.get[Cookie].map(_.values.length), Some(2))
@@ -69,9 +70,9 @@ class HeadersSpec extends Http4sSuite {
   test("Headers should Allow multiple Set-Cookie headers") {
     val h1 = `Set-Cookie`(ResponseCookie("foo1", "bar1"))
     val h2 = `Set-Cookie`(ResponseCookie("foo2", "bar2"))
-    val hs = Headers(clength) ++ Headers(h1, h2)
+    val hs = Headers(clHeader) ++ Headers(h1, h2)
     assertEquals(hs.headers.count(_.name == `Set-Cookie`.name), 2)
-    assertEquals(hs.headers.contains(clength.toRaw1), true)
+    assertEquals(hs.headers.contains(clHeader.toRaw1), true)
   }
 
   test("Cookies with a Max-Age of 0 should be permitted") {
@@ -100,16 +101,16 @@ class HeadersSpec extends Http4sSuite {
     val bar = ContentCoding.unsafeFromString("bar")
     val h1 = `Accept-Encoding`(foo)
     val h2 = `Accept-Encoding`(bar)
-    val hs = Headers(clength) ++ Headers(h1) ++ Headers(h2)
+    val hs = Headers(clHeader) ++ Headers(h1) ++ Headers(h2)
     assertEquals(hs.get[`Accept-Encoding`], Some(`Accept-Encoding`(bar)))
-    assertEquals(hs.get[`Content-Length`], Some(clength))
+    assertEquals(hs.get[`Content-Length`], Some(clHeader))
   }
 
   test("Headers should Preserve original headers when processing") {
     val rawAuth = Header.Raw(ci"Authorization", "test this")
 
     // Mapping to strings because Header equality is based on the *parsed* version
-    assert((Headers(rawAuth) ++ base).headers.map(_.toString).contains(rawAuth.toString))
+    assert((Headers(rawAuth) ++ baseHs).headers.map(_.toString).contains(rawAuth.toString))
   }
 
   test("Headers should hash the same when constructed with the same contents") {
@@ -128,7 +129,7 @@ class HeadersSpec extends Http4sSuite {
 
   test("Headers as ToRaw") {
     val headers: Headers = Headers(
-      Cookie(RequestCookie("foo", "bar")),
+      cookieHeader,
       Header.Raw(ci"Cookie", RequestCookie("baz", "quux").toString),
     )
     assertEquals(Headers.apply(headers), headers)
@@ -154,6 +155,25 @@ class HeadersSpec extends Http4sSuite {
     assertEquals(h2.mkString("Headers(", ", ", ")", _.toString == "Header-Three"), expectedString2)
     assertEquals(h1.mkString(", ", Headers.SensitiveHeaders.contains), expectedString3)
     assertEquals(h2.mkString(", ", _.toString == "Header-Three"), expectedString4)
+  }
+
+  test("Headers.withContentLength") {
+    val h1 = Headers(clHeader, `Transfer-Encoding`.chunked)
+    val h2 = Headers(clHeader, cookieHeader)
+    val h3 = Headers(`Transfer-Encoding`(TransferCoding.gzip, TransferCoding.chunked))
+
+    val newCl = `Content-Length`(42)
+
+    List(h1, h2, h3).foreach { hs =>
+      val updated = hs.withContentLength(newCl)
+
+      assertEquals(updated.get[`Content-Length`].map(_.length), Some(newCl.length))
+      assertEquals(updated.get[`Transfer-Encoding`], None)
+
+      hs.headers
+        .filter(h => h.name != `Content-Length`.name && h.name != `Transfer-Encoding`.name)
+        .foreach(h => assert(updated.headers.contains(h)))
+    }
   }
 
   checkAll("Monoid[Headers]", MonoidTests[Headers].monoid)
