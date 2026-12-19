@@ -98,8 +98,11 @@ class H2FrameSizeSuite extends H2Suite {
         localSettings.initialWindowSize,
       )
       pendingReadCredit <- SignallingRef[IO, Int](0)
-      writeWindow <- H2Connection.WriteWindow.init[IO](
-        H2Frame.Settings.ConnectionSettings.default.initialWindowSize
+      writeWindow <- H2Connection.PermitPool.init[IO](
+        H2Frame.Settings.ConnectionSettings.default.initialWindowSize.windowSize.toInt
+      )
+      maxConcurrentStreams <- H2Connection.PermitPool.init[IO](
+        H2Frame.Settings.ConnectionSettings.default.maxConcurrentStreams.value.toInt
       )
       outgoing <- Queue.unbounded[IO, EncodableH2Frame]
       created <- Queue.unbounded[IO, Int]
@@ -119,6 +122,7 @@ class H2FrameSizeSuite extends H2Suite {
         stateRef,
         pendingReadCredit,
         writeWindow,
+        maxConcurrentStreams,
         outgoing,
         created,
         closed,

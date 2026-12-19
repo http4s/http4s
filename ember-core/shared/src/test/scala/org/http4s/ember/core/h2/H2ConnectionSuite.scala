@@ -18,19 +18,9 @@ package org.http4s.ember.core.h2
 
 import cats.data.NonEmptyList
 import cats.effect._
-import cats.effect.std.Queue
-import cats.effect.std.Semaphore
 import cats.effect.testkit.TestControl
 import cats.syntax.all._
-import com.comcast.ip4s._
-import fs2.Chunk
-import fs2.Pipe
-import fs2.Stream
-import fs2.concurrent.SignallingRef
-import fs2.io.net.Socket
-import fs2.io.net.SocketOption
 import org.typelevel.ci._
-import org.typelevel.log4cats.noop.NoOpFactory
 import scodec.bits.ByteVector
 
 import scala.concurrent.TimeoutException
@@ -43,119 +33,6 @@ import scala.concurrent.duration.DurationInt
   * stream or terminating the connection.
   */
 class H2ConnectionSuite extends H2Suite {
-
-  private val addr = SocketAddress(ip"127.0.0.1", port"0")
-
-  private def stubSocket(
-      bytes: ByteVector,
-      recorded: Ref[IO, ByteVector],
-      eof: Boolean,
-  ): IO[Socket[IO]] =
-    Ref[IO].of(bytes).map { ref =>
-      new Socket[IO] {
-        def read(maxBytes: Int): IO[Option[Chunk[Byte]]] =
-          ref.modify { bv =>
-            if (bv.isEmpty) (bv, if (eof) IO.none else IO.never)
-            else {
-              val (h, t) = bv.splitAt(maxBytes.toLong)
-              (t, IO.some(Chunk.byteVector(h)))
-            }
-          }.flatten
-        // Implement only as necessary...
-        def endOfInput: IO[Unit] = ???
-        def endOfOutput: IO[Unit] = ???
-        def isOpen: IO[Boolean] = ???
-        def localAddress: IO[SocketAddress[IpAddress]] = ???
-        def peerAddress: GenSocketAddress = ???
-        def readN(numBytes: Int): IO[Chunk[Byte]] = ???
-        def reads: Stream[IO, Byte] = ???
-        def remoteAddress: IO[SocketAddress[IpAddress]] = ???
-        def write(bytes: Chunk[Byte]): IO[Unit] =
-          recorded.update(_ ++ bytes.toByteVector)
-        def writes: Pipe[IO, Byte, Nothing] = ???
-        def address: GenSocketAddress = ???
-        def getOption[A](key: SocketOption.Key[A]): IO[Option[A]] = ???
-        def setOption[A](key: SocketOption.Key[A], value: A): IO[Unit] = ???
-        def supportedOptions: IO[Set[SocketOption.Key[_]]] = ???
-      }
-    }
-
-  private def mkConnection(
-      localSettings: H2Frame.Settings.ConnectionSettings,
-      input: ByteVector,
-      initialConnectionWindowSize: Int,
-  ): IO[H2Connection[IO]] =
-    Ref[IO]
-      .of(ByteVector.empty)
-      .flatMap(
-        mkConnection(
-          localSettings,
-          input,
-          Duration.Inf,
-          _,
-          initialConnectionWindowSize = initialConnectionWindowSize,
-        )
-      )
-
-  private def mkConnection(
-      localSettings: H2Frame.Settings.ConnectionSettings,
-      input: ByteVector,
-      writes: Ref[IO, ByteVector],
-  ): IO[H2Connection[IO]] =
-    mkConnection(localSettings, input, Duration.Inf, writes)
-
-  private def mkConnection(
-      localSettings: H2Frame.Settings.ConnectionSettings,
-      input: ByteVector,
-      idleTimeout: Duration,
-      writes: Ref[IO, ByteVector],
-      remoteSettings: H2Frame.Settings.ConnectionSettings =
-        H2Frame.Settings.ConnectionSettings.default,
-      connectionType: H2Connection.ConnectionType = H2Connection.ConnectionType.Server,
-      initialConnectionWindowSize: Int =
-        H2Frame.Settings.ConnectionSettings.default.initialWindowSize.windowSize,
-      eof: Boolean = true,
-  ): IO[H2Connection[IO]] =
-    for {
-      socket <- stubSocket(input, writes, eof)
-      mapRef <- Ref[IO].of(Map.empty[Int, H2Stream[IO]])
-      stateRef <- H2Connection.initState[IO](
-        remoteSettings,
-        localSettings.initialWindowSize,
-      )
-      pendingReadCredit <- SignallingRef[IO, Int](0)
-      writeWindow <- H2Connection.WriteWindow.init[IO](
-        H2Frame.Settings.SettingsInitialWindowSize(initialConnectionWindowSize)
-      )
-      outgoing <- Queue.unbounded[IO, EncodableH2Frame]
-      created <- Queue.unbounded[IO, Int]
-      closed <- Queue.unbounded[IO, Int]
-      hpack <- Hpack.create[IO](
-        localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize)
-      )
-      lock <- Semaphore[IO](1)
-      ack <- Deferred[IO, Either[Throwable, H2Frame.Settings.ConnectionSettings]]
-      logger <- NoOpFactory[IO].fromClass(classOf[H2ConnectionSuite])
-    } yield new H2Connection[IO](
-      addr,
-      connectionType,
-      Duration.Inf,
-      idleTimeout,
-      localSettings,
-      mapRef,
-      stateRef,
-      pendingReadCredit,
-      writeWindow,
-      outgoing,
-      created,
-      closed,
-      hpack,
-      lock.permit,
-      ack,
-      ByteVector.empty,
-      socket,
-      logger,
-    )
 
   private def dataFrame(size: Int): H2Frame.Data =
     H2Frame.Data(1, ByteVector.fill(size.toLong)(0), None, endStream = false)
@@ -903,71 +780,101 @@ class H2ConnectionSuite extends H2Suite {
     )
   }
 
-  test("WriteWindow has the initialized amount available") {
+  test("PermitPool has the initialized amount available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+      H2Connection.PermitPool
+        .init[IO](5)
         .flatMap(_.available)
         .map(assertEquals(_, 5))
     )
   }
 
-  test("WriteWindow has bytes available after taking some") {
+  test("PermitPool has permits available after taking some") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+      H2Connection.PermitPool
+        .init[IO](5)
         .flatMap(window => window.take(3) >> window.available)
         .map(assertEquals(_, 2))
     )
   }
 
-  test("WriteWindow has 0 bytes available after taking more than available") {
+  test("PermitPool has 0 permits available after taking more than available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+      H2Connection.PermitPool
+        .init[IO](5)
         .flatMap(window => window.take(300) >> window.available)
         .map(assertEquals(_, 0))
     )
   }
 
-  test("WriteWindow.takes only returns what is available") {
+  test("PermitPool.takes only returns what is available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+      H2Connection.PermitPool
+        .init[IO](5)
         .flatMap(window => window.take(300))
         .map(assertEquals(_, 5))
     )
   }
 
-  test("WriteWindow.take blocks when no bytes are available") {
+  test("PermitPool.take blocks when no permits are available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+      H2Connection.PermitPool
+        .init[IO](5)
         .flatMap(window =>
           window.take(300) >> interceptIO[TimeoutException](window.take(300).timeout(100.millis))
         )
     )
   }
 
-  test("WriteWindow.take for 0 bytes does not block even when no bytes are available") {
+  test("PermitPool.take for 0 permits does not block even when no permits are available") {
     TestControl.executeEmbed(
-      H2Connection.WriteWindow
-        .init[IO](H2Frame.Settings.SettingsInitialWindowSize(0))
+      H2Connection.PermitPool
+        .init[IO](0)
         .flatMap(window => window.take(0))
         .map(assertEquals(_, 0))
     )
   }
 
-  test("WriteWindow.take unblocks when bytes become available") {
+  test("PermitPool.take unblocks when permits become available") {
     TestControl.executeEmbed(
       for {
-        window <- H2Connection.WriteWindow
-          .init[IO](H2Frame.Settings.SettingsInitialWindowSize(5))
+        window <- H2Connection.PermitPool
+          .init[IO](5)
         _ <- window.take(300)
         blocked <- window.take(300).start
-        _ <- window.add(200)
+        _ <- window.change(200)
         remainingBytes <- blocked.join.flatMap(_.embedError)
       } yield assertEquals(remainingBytes, 200)
     )
+  }
+
+  test("PermitPool.take blocks when permits were changed") {
+    TestControl.executeEmbed(
+      for {
+        window <- H2Connection.PermitPool
+          .init[IO](5)
+        _ <- window.change(-300)
+        blocked <- window.take(300).start
+        _ <- window.change(300)
+        takenPermits <- blocked.join.flatMap(_.embedError)
+      } yield assertEquals(takenPermits, 5)
+    )
+  }
+
+  test("PermitPool.take does not grant negative permits after a reduction") {
+    TestControl.executeEmbed {
+      for {
+        pool <- H2Connection.PermitPool.init[IO](1)
+        _ <- pool.change(-2)
+        blocked <- pool.take(1).start
+        _ <- IO.sleep(100.millis)
+        available <- pool.available
+        _ <- pool.change(2)
+        taken <- blocked.joinWithNever
+      } yield {
+        assertEquals(available, -1)
+        assertEquals(taken, 1)
+      }
+    }
   }
 }

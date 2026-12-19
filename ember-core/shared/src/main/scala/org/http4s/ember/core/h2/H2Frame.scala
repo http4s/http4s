@@ -609,6 +609,7 @@ private[ember] object H2Frame {
       val default: ConnectionSettings = ConnectionSettings(
         tableSize = SettingsHeaderTableSize(4096),
         enablePush = SettingsEnablePush(isEnabled = true),
+        // Technically, maxConcurrentStreams should be unbounded by default, but that's rather silly
         maxConcurrentStreams = SettingsMaxConcurrentStreams(1024),
         initialWindowSize = SettingsInitialWindowSize(65535),
         maxFrameSize = SettingsMaxFrameSize(16384),
@@ -689,7 +690,14 @@ private[ember] object H2Frame {
         extends Setting(0x2, if (isEnabled) 1 else 0)
     // Unbounded
     final case class SettingsMaxConcurrentStreams(maxConcurrency: Integer)
-        extends Setting(0x3, maxConcurrency)
+        extends Setting(0x3, maxConcurrency) {
+
+      /** This HTTP/2 setting is technically a 32 bit unsigned int. That's an absurd max and all the
+        * other code works in terms of Int, so we're just going to cap at Int.MaxValue.
+        */
+      def cappedValue: Int =
+        if (value < 0) Int.MaxValue else value
+    }
     // The initial value is 2^16-1 (65,535) octets.
     final case class SettingsInitialWindowSize(windowSize: Integer) extends Setting(0x4, windowSize)
     object SettingsInitialWindowSize {

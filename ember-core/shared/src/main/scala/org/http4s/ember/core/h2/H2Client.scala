@@ -202,7 +202,12 @@ private[ember] class H2Client[F[_]](
           localSettings.initialWindowSize,
         )
         pendingReadCredit <- SignallingRef[F, Int](0)
-        writeWindow <- H2Connection.WriteWindow.init[F](defaultSettings.initialWindowSize)
+        writeWindow <- H2Connection.PermitPool.init[F](
+          defaultSettings.initialWindowSize.windowSize.toInt
+        )
+        maxConcurrentStreams <- H2Connection.PermitPool.init[F](
+          defaultSettings.maxConcurrentStreams.value.toInt
+        )
         queue <- cats.effect.std.Queue.bounded[F, EncodableH2Frame](128)
         hpack <- Hpack.create[F](
           localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize)
@@ -222,6 +227,7 @@ private[ember] class H2Client[F[_]](
         stateRef,
         pendingReadCredit,
         writeWindow,
+        maxConcurrentStreams,
         queue,
         created,
         closed,
@@ -323,14 +329,16 @@ private[ember] class H2Client[F[_]](
           additionalSocketOptions,
         )
       )
-      // Stream Order Must Be Correct, so we must grab the global lock
+      _ <- connection.maxConcurrentStreams.use(1)
       stream <- Resource.makeFull[F, H2Stream[F]](poll =>
+        // Lock sending headers, but nothing after
         connection.streamCreateAndHeaders.surround(
           connection.initiateLocalStream.flatTap(stream =>
             poll(stream.sendHeaders(PseudoHeaders.requestToHeaders(req), endStream = false))
               .guaranteeCase {
                 case Outcome.Succeeded(_) => F.unit
-                case _ => connection.mapRef.update(m => m - stream.id)
+                case _ =>
+                  stream.finish(H2Error.Cancel) >> connection.mapRef.update(m => m - stream.id)
               }
           )
         )
