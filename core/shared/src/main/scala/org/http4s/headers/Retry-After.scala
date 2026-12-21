@@ -53,7 +53,14 @@ object `Retry-After` {
     def httpDate = HttpDate.parser.map(apply)
 
     /* delay-seconds  = 1*DIGIT */
-    def delaySeconds = digit.rep.string.map(s => unsafeFromLong(s.toLong))
+    def delaySeconds = digit.rep.string.mapFilter { s =>
+      try {
+        val n = s.toLong
+        if (n >= 0) Some(new RetryAfterImpl(Right(n))) else None
+      } catch {
+        case _: NumberFormatException => None
+      }
+    }
 
     httpDate.orElse(delaySeconds)
   }

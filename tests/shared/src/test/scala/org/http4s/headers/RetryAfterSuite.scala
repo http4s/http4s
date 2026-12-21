@@ -64,4 +64,7 @@ class RetryAfterSuite extends HeaderLaws {
   test("parse should accept duration on seconds") {
     assertEquals(`Retry-After`.parse("120").map(_.retry), Right(Right(120L)))
   }
+  test("parse should fail on delay-seconds overflow instead of throwing") {
+    assert(`Retry-After`.parse("99999999999999999999").isLeft)
+  }
 }
