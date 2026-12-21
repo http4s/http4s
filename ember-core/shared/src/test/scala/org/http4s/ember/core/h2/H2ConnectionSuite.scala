@@ -31,6 +31,7 @@ import fs2.io.net.Socket
 import fs2.io.net.SocketOption
 import org.typelevel.ci._
 import org.typelevel.log4cats.noop.NoOpFactory
+import scodec.bits.BitVector
 import scodec.bits.ByteVector
 
 import scala.concurrent.TimeoutException
@@ -45,6 +46,7 @@ import scala.concurrent.duration.DurationInt
 class H2ConnectionSuite extends H2Suite {
 
   private val addr = SocketAddress(ip"127.0.0.1", port"0")
+  private val defaultTableSize: Int = H2Frame.Settings.ConnectionSettings.default.tableSize.size
 
   private def stubSocket(
       bytes: ByteVector,
@@ -131,7 +133,8 @@ class H2ConnectionSuite extends H2Suite {
       created <- Queue.unbounded[IO, Int]
       closed <- Queue.unbounded[IO, Int]
       hpack <- Hpack.create[IO](
-        localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize)
+        localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize),
+        defaultTableSize,
       )
       lock <- Semaphore[IO](1)
       ack <- Deferred[IO, Either[Throwable, H2Frame.Settings.ConnectionSettings]]
@@ -202,6 +205,47 @@ class H2ConnectionSuite extends H2Suite {
     )
   }
 
+  test("table size change takes effect after the SETTINGS acknowledgment") {
+    val headers = EncodableH2Frame.Headers(
+      1,
+      None,
+      endStream = true,
+      endHeaders = true,
+      NonEmptyList.one((":status", "200", false)),
+    )
+    val input = encode(
+      H2Frame.Settings(0, false, List(H2Frame.Settings.SettingsHeaderTableSize(0)))
+    )
+    val sizeUpdateToZero = BitVector
+      .fromValidBin(
+        "001" + // dynamic table size update
+          "00000" // size: 0
+      )
+      .bytes
+    val indexedStatus200 = BitVector
+      .fromValidBin(
+        "1" + // indexed header
+          "0001000" // static index 8 (:status 200)
+      )
+      .bytes
+
+    for {
+      writes <- Ref[IO].of(ByteVector.empty)
+      h2 <- mkConnection(H2Frame.Settings.ConnectionSettings.default, input, writes)
+      _ <- h2.offerFrame(headers)
+      _ <- h2.readLoop
+      _ <- h2.offerFrame(headers.copy(identifier = 3))
+      frames <- drainOutgoing(h2, writes)
+    } yield assertEquals(
+      frames,
+      Vector(
+        H2Frame.Headers(1, None, true, true, indexedStatus200, None),
+        H2Frame.Settings.Ack,
+        H2Frame.Headers(3, None, true, true, sizeUpdateToZero ++ indexedStatus200, None),
+      ),
+    )
+  }
+
   test("unread DATA does not block a subsequent connection WINDOW_UPDATE") {
     val data = H2Frame.toByteVector(H2Frame.Data(1, ByteVector(1.toByte), None, endStream = false))
     val input = ByteVector.concat(List.fill(200)(data)) ++
@@ -262,7 +306,7 @@ class H2ConnectionSuite extends H2Suite {
 
   test("HEADERS for stream 0 terminates the connection") {
     for {
-      hpack <- Hpack.create[IO](4096)
+      hpack <- Hpack.create[IO](4096, defaultTableSize)
       request <- hpack.encodeHeaders(
         NonEmptyList.of(
           (":method", "GET", false),
@@ -434,7 +478,7 @@ class H2ConnectionSuite extends H2Suite {
   test("headers for a stream the client has released are decoded and ignored") {
     val response = NonEmptyList.of((":status", "200", false), ("x-late", "value", false))
     for {
-      encoder <- Hpack.create[IO](4096)
+      encoder <- Hpack.create[IO](4096, defaultTableSize)
       late <- encoder.encodeHeaders(response)
       continued <- encoder.encodeHeaders(response)
       live <- encoder.encodeHeaders(response)
@@ -466,7 +510,7 @@ class H2ConnectionSuite extends H2Suite {
 
   test("headers for a stream the server has released are decoded and ignored") {
     for {
-      encoder <- Hpack.create[IO](4096)
+      encoder <- Hpack.create[IO](4096, defaultTableSize)
       trailers <- encoder.encodeHeaders(NonEmptyList.of(("x-trailer", "value", false)))
       writes <- Ref[IO].of(ByteVector.empty)
       h2 <- mkConnection(
