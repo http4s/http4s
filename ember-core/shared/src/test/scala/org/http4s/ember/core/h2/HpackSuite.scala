@@ -29,6 +29,8 @@ import scodec.bits.BitVector
 
 class HpackSuite extends Http4sSuite {
 
+  private val defaultTableSize = H2Frame.Settings.ConnectionSettings.default.tableSize.size
+
   implicit val http4sTestingArbitraryForRawHeader: Arbitrary[Header.Raw] =
     Arbitrary {
       for {
@@ -43,7 +45,7 @@ class HpackSuite extends Http4sSuite {
   test("hpack round-trip") {
     forAllF { (headers: NonEmptyList[Header.Raw]) =>
       for {
-        hpack <- Hpack.create[IO](65635)
+        hpack <- Hpack.create[IO](65635, defaultTableSize)
         bv <- hpack.encodeHeaders(headers.map { case Header.Raw(n, v) => (n.toString, v, false) })
         decoded <- hpack.decodeHeaders(bv)
       } yield assertEquals(decoded, headers.toList.map { case Header.Raw(n, v) => (n.toString, v) })
@@ -53,7 +55,7 @@ class HpackSuite extends Http4sSuite {
   test("oversized headers are rejected") {
     interceptIO[EmberException.MessageTooLong] {
       for {
-        hpack <- Hpack.create[IO](4)
+        hpack <- Hpack.create[IO](4, defaultTableSize)
         bv <- hpack.encodeHeaders(NonEmptyList.one(("key", "value", false)))
         _ <- hpack.decodeHeaders(bv)
       } yield ()
@@ -87,7 +89,7 @@ class HpackSuite extends Http4sSuite {
       .bytes
 
     for {
-      hpack <- Hpack.create[IO](1024)
+      hpack <- Hpack.create[IO](1024, defaultTableSize)
       _ <- hpack.updateMaxTableSizeSetting(128)
       _ <- hpack.updateMaxTableSizeSetting(0)
       _ <- hpack.updateMaxTableSizeSetting(4096)

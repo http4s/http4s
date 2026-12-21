@@ -46,6 +46,7 @@ import scala.concurrent.duration.DurationInt
 class H2ConnectionSuite extends H2Suite {
 
   private val addr = SocketAddress(ip"127.0.0.1", port"0")
+  private val defaultTableSize: Int = H2Frame.Settings.ConnectionSettings.default.tableSize.size
 
   private def stubSocket(
       bytes: ByteVector,
@@ -132,7 +133,8 @@ class H2ConnectionSuite extends H2Suite {
       created <- Queue.unbounded[IO, Int]
       closed <- Queue.unbounded[IO, Int]
       hpack <- Hpack.create[IO](
-        localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize)
+        localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize),
+        defaultTableSize,
       )
       lock <- Semaphore[IO](1)
       ack <- Deferred[IO, Either[Throwable, H2Frame.Settings.ConnectionSettings]]
@@ -304,7 +306,7 @@ class H2ConnectionSuite extends H2Suite {
 
   test("HEADERS for stream 0 terminates the connection") {
     for {
-      hpack <- Hpack.create[IO](4096)
+      hpack <- Hpack.create[IO](4096, defaultTableSize)
       request <- hpack.encodeHeaders(
         NonEmptyList.of(
           (":method", "GET", false),
@@ -476,7 +478,7 @@ class H2ConnectionSuite extends H2Suite {
   test("headers for a stream the client has released are decoded and ignored") {
     val response = NonEmptyList.of((":status", "200", false), ("x-late", "value", false))
     for {
-      encoder <- Hpack.create[IO](4096)
+      encoder <- Hpack.create[IO](4096, defaultTableSize)
       late <- encoder.encodeHeaders(response)
       continued <- encoder.encodeHeaders(response)
       live <- encoder.encodeHeaders(response)
@@ -508,7 +510,7 @@ class H2ConnectionSuite extends H2Suite {
 
   test("headers for a stream the server has released are decoded and ignored") {
     for {
-      encoder <- Hpack.create[IO](4096)
+      encoder <- Hpack.create[IO](4096, defaultTableSize)
       trailers <- encoder.encodeHeaders(NonEmptyList.of(("x-trailer", "value", false)))
       writes <- Ref[IO].of(ByteVector.empty)
       h2 <- mkConnection(

@@ -113,7 +113,10 @@ class H2IdleTimeoutSuite extends Http4sSuite {
       outgoing <- Queue.unbounded[IO, EncodableH2Frame]
       created <- Queue.unbounded[IO, Int]
       closed <- Queue.unbounded[IO, Int]
-      hpack <- Hpack.create[IO](localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize))
+      hpack <- Hpack.create[IO](
+        localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize),
+        localSettings.tableSize.size,
+      )
       lock <- Semaphore[IO](1)
       ack <- Deferred[IO, Either[Throwable, H2Frame.Settings.ConnectionSettings]]
       logger <- NoOpFactory[IO].fromClass(classOf[H2IdleTimeoutSuite])

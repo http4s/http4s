@@ -79,7 +79,7 @@ class H2FlowControlReviewSuite extends H2Suite {
       )
       created <- Queue.unbounded[IO, Int]
       closed <- Queue.unbounded[IO, Int]
-      hpack <- Hpack.create[IO](4096)
+      hpack <- Hpack.create[IO](4096, settings.tableSize.size)
       lock <- Semaphore[IO](1)
       ack <- Deferred[IO, Either[Throwable, H2Frame.Settings.ConnectionSettings]]
       logger <- NoOpFactory[IO].fromClass(classOf[H2FlowControlReviewSuite])

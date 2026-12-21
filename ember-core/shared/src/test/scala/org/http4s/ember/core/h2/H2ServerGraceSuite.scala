@@ -92,7 +92,7 @@ class H2ServerGraceSuite extends Http4sSuite {
           incoming <- Queue.unbounded[IO, IO[Chunk[Byte]]]
           outgoing <- Queue.unbounded[IO, H2Frame]
           deliver <- Deferred[IO, Unit]
-          hpack <- Hpack.create[IO](4096)
+          hpack <- Hpack.create[IO](4096, settings.tableSize.size)
           logger <- NoOpFactory[IO].fromClass(classOf[H2ServerGraceSuite])
           request = Request[IO](Method.POST, uri"http://localhost/")
           first <- hpack.encodeHeaders(PseudoHeaders.requestToHeaders(request))

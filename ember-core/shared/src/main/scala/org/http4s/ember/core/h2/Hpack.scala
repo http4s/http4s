@@ -20,7 +20,6 @@ import cats.data._
 import cats.effect._
 import cats.syntax.all._
 import org.http4s.ember.core.EmberException
-import org.http4s.ember.core.h2.H2Frame.Settings.ConnectionSettings
 import scodec.bits._
 
 import java.io.ByteArrayOutputStream
@@ -49,30 +48,26 @@ private[h2] trait Hpack[F[_]] {
 
 private[h2] object Hpack extends HpackPlatform {
 
-  private final case class PendingTableSizes(smallest: Int, latest: Int)
-
-  def create[F[_]: Async](maxHeaderListSize: Int): F[Hpack[F]] = {
-    val initialTableSize = ConnectionSettings.default.tableSize.size
+  def create[F[_]: Async](maxHeaderListSize: Int, initialTableSize: Int): F[Hpack[F]] =
     for {
       encoder <- Sync[F].delay(new Encoder(initialTableSize))
       decoder <- Sync[F].delay(new Decoder(maxHeaderListSize, initialTableSize))
       pendingSizesRef <- Ref.of[F, Option[PendingTableSizes]](None)
-    } yield new Impl(encoder, decoder, maxHeaderListSize.toLong, pendingSizesRef)
-  }
+    } yield new Impl(encoder, decoder, maxHeaderListSize.toLong, initialTableSize, pendingSizesRef)
 
   private class Impl[F[_]: Async](
       tEncoder: Encoder,
       tDecoder: Decoder,
       maxHeaderListSize: Long,
+      initialTableSize: Int,
       pendingSizesRef: Ref[F, Option[PendingTableSizes]],
   ) extends Hpack[F] {
 
     def updateMaxTableSizeSetting(newMaxSize: Int): F[Unit] =
       pendingSizesRef.update { pendingSizes =>
-        val cappedNewMaxSize = math.min(newMaxSize, ConnectionSettings.default.tableSize.size)
-        val smallest = pendingSizes
-          .fold(cappedNewMaxSize)(sizes => math.min(sizes.smallest, cappedNewMaxSize))
-        Some(PendingTableSizes(smallest, cappedNewMaxSize))
+        Some(
+          pendingSizes.fold(PendingTableSizes(newMaxSize, initialTableSize))(_.update(newMaxSize))
+        )
       }
 
     def encodeHeaders(headers: NonEmptyList[(String, String, Boolean)]): F[ByteVector] =
@@ -162,6 +157,24 @@ private[h2] object Hpack extends HpackPlatform {
 
   private final class ByteVectorOutputStream(size: Int) extends ByteArrayOutputStream(size) {
     def toByteVector(): ByteVector = ByteVector.view(buf, 0, count)
+  }
+
+  private final case class PendingTableSizes private (
+      val smallest: Int,
+      val latest: Int,
+      initialTableSize: Int,
+  ) {
+    def update(newSize: Int): PendingTableSizes = {
+      val cappedSize = math.min(newSize, initialTableSize)
+      PendingTableSizes(math.min(smallest, cappedSize), cappedSize, initialTableSize)
+    }
+  }
+
+  private object PendingTableSizes {
+    def apply(newSize: Int, initialTableSize: Int): PendingTableSizes = {
+      val cappedSize = math.min(newSize, initialTableSize)
+      PendingTableSizes(cappedSize, cappedSize, initialTableSize)
+    }
   }
 
 }

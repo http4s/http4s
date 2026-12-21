@@ -205,7 +205,8 @@ private[ember] class H2Client[F[_]](
         writeWindow <- H2Connection.WriteWindow.init[F](defaultSettings.initialWindowSize)
         queue <- cats.effect.std.Queue.bounded[F, EncodableH2Frame](128)
         hpack <- Hpack.create[F](
-          localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize)
+          localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize),
+          defaultSettings.tableSize.size,
         )
         settingsAck <- Deferred[F, Either[Throwable, H2Frame.Settings.ConnectionSettings]]
         streamCreationLock <- cats.effect.std.Semaphore[F](1)
