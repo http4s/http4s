@@ -159,21 +159,21 @@ private[h2] object Hpack extends HpackPlatform {
     def toByteVector(): ByteVector = ByteVector.view(buf, 0, count)
   }
 
-  private final case class PendingTableSizes private (
+  private final class PendingTableSizes private (
       val smallest: Int,
       val latest: Int,
       initialTableSize: Int,
   ) {
     def update(newSize: Int): PendingTableSizes = {
       val cappedSize = math.min(newSize, initialTableSize)
-      PendingTableSizes(math.min(smallest, cappedSize), cappedSize, initialTableSize)
+      new PendingTableSizes(math.min(smallest, cappedSize), cappedSize, initialTableSize)
     }
   }
 
   private object PendingTableSizes {
     def apply(newSize: Int, initialTableSize: Int): PendingTableSizes = {
       val cappedSize = math.min(newSize, initialTableSize)
-      PendingTableSizes(cappedSize, cappedSize, initialTableSize)
+      new PendingTableSizes(cappedSize, cappedSize, initialTableSize)
     }
   }
 
