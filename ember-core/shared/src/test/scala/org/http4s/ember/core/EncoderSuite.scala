@@ -19,11 +19,15 @@ package ember.core
 
 import cats.effect.Concurrent
 import cats.effect.IO
+import cats.effect.kernel.Temporal
 import cats.syntax.all._
 import fs2._
 import org.http4s.headers.`Content-Length`
 import org.http4s.headers.`Transfer-Encoding`
 import org.http4s.syntax.literals._
+
+import scala.annotation.nowarn
+import scala.concurrent.duration._
 
 class EncoderSuite extends Http4sSuite {
   private object Helpers {
@@ -39,7 +43,8 @@ class EncoderSuite extends Http4sSuite {
         .map(stripLines)
 
     // Only for Use with Text Requests
-    def encodeResponseRig[F[_]: Concurrent](resp: Response[F]): F[String] =
+    @nowarn("cat=deprecation")
+    def encodeResponseRig[F[_]: Temporal](resp: Response[F]): F[String] =
       Encoder
         .respToBytes(resp)
         .through(fs2.text.utf8.decode[F])
@@ -47,14 +52,16 @@ class EncoderSuite extends Http4sSuite {
         .string
         .map(stripLines)
 
-    def encodeResponseRig[F[_]: Concurrent](req: Request[F], resp: Response[F]): F[String] =
+    def encodeResponseRig[F[_]: Temporal](req: Request[F], resp: Response[F]): F[String] =
       Encoder
-        .respToBytes(req.some, resp)
+        .respToBytes(req.some, resp, Defaults.IdleTimeout)
         .through(fs2.text.utf8.decode[F])
         .compile
         .string
         .map(stripLines)
   }
+
+  import Helpers._
 
   test("reqToBytes should encode a no body GET request correctly") {
     val req = Request[IO](Method.GET, uri"http://www.google.com")
@@ -64,7 +71,7 @@ class EncoderSuite extends Http4sSuite {
       |
       |""".stripMargin
 
-    Helpers.encodeRequestRig(req).assertEquals(expected)
+    encodeRequestRig(req).assertEquals(expected)
   }
 
   test("reqToBytes should encode a request with a body correctly") {
@@ -78,7 +85,7 @@ class EncoderSuite extends Http4sSuite {
       |
       |Hello World!""".stripMargin
 
-    Helpers.encodeRequestRig(req).assertEquals(expected)
+    encodeRequestRig(req).assertEquals(expected)
   }
 
   test("reqToBytes should encode headers correctly") {
@@ -93,7 +100,7 @@ class EncoderSuite extends Http4sSuite {
         |foo: bar
         |
         |""".stripMargin
-    Helpers.encodeRequestRig(req).assertEquals(expected)
+    encodeRequestRig(req).assertEquals(expected)
   }
 
   test("reqToBytes strips the fragment") {
@@ -106,7 +113,7 @@ class EncoderSuite extends Http4sSuite {
         |Host: www.example.com
         |
         |""".stripMargin
-    Helpers.encodeRequestRig(req).assertEquals(expected)
+    encodeRequestRig(req).assertEquals(expected)
   }
 
   test("reqToBytes respects the host header") {
@@ -120,7 +127,7 @@ class EncoderSuite extends Http4sSuite {
         |Host: example.org:8080
         |
         |""".stripMargin
-    Helpers.encodeRequestRig(req).assertEquals(expected)
+    encodeRequestRig(req).assertEquals(expected)
   }
 
   test("reqToBytes should encode a no body POST request correctly") {
@@ -132,7 +139,7 @@ class EncoderSuite extends Http4sSuite {
       |
       |""".stripMargin
 
-    Helpers.encodeRequestRig(req).assertEquals(expected)
+    encodeRequestRig(req).assertEquals(expected)
   }
 
   test("respToBytes should encode a no body response correctly") {
@@ -144,31 +151,7 @@ class EncoderSuite extends Http4sSuite {
       |
       |""".stripMargin
 
-    Helpers.encodeResponseRig(resp).assertEquals(expected)
-  }
-
-  test("respToBytes should encode a 205 no body response correctly") {
-    val resp = Response[IO](Status.ResetContent)
-
-    val expected =
-      """HTTP/1.1 205 Reset Content
-      |Content-Length: 0
-      |
-      |""".stripMargin
-
-    Helpers.encodeResponseRig(resp).assertEquals(expected)
-  }
-
-  test("respToBytes should encode a no body response correctly with no header") {
-    val resp = Response[IO](Status.Ok)
-
-    val expected =
-      """HTTP/1.1 200 OK
-      |Content-Length: 0
-      |
-      |""".stripMargin
-
-    Helpers.encodeResponseRig(resp).assertEquals(expected)
+    encodeResponseRig(resp).assertEquals(expected)
   }
 
   test("reqToBytes should encode a no body request correctly with stream") {
@@ -182,7 +165,7 @@ class EncoderSuite extends Http4sSuite {
       |
       |""".stripMargin
 
-    Helpers.encodeRequestRig(req).assertEquals(expected)
+    encodeRequestRig(req).assertEquals(expected)
   }
 
   test("respToBytes should encode a no body response correctly with stream") {
@@ -196,7 +179,7 @@ class EncoderSuite extends Http4sSuite {
       |
       |""".stripMargin
 
-    Helpers.encodeResponseRig(resp).assertEquals(expected)
+    encodeResponseRig(resp).assertEquals(expected)
   }
 
   test("respToBytes should encode trailer headers") {
@@ -222,7 +205,7 @@ class EncoderSuite extends Http4sSuite {
       |
       |""".stripMargin
 
-    Helpers.encodeResponseRig(resp).assertEquals(expected)
+    encodeResponseRig(resp).assertEquals(expected)
   }
 
   test("reqToBytes should not emit the Content-Length header when Transfer-Encoding is set") {
@@ -241,7 +224,7 @@ class EncoderSuite extends Http4sSuite {
         |
         |""".stripMargin
 
-    Helpers.encodeRequestRig(req).assertEquals(expected)
+    encodeRequestRig(req).assertEquals(expected)
   }
 
   test("reqToBytes should not add 'Content-Length: 0' to a chunked request with an empty body") {
@@ -256,7 +239,7 @@ class EncoderSuite extends Http4sSuite {
         |
         |""".stripMargin
 
-    Helpers.encodeRequestRig(req).assertEquals(expected)
+    encodeRequestRig(req).assertEquals(expected)
   }
 
   test("respToBytes should not emit the Content-Length header when Transfer-Encoding is set") {
@@ -275,7 +258,7 @@ class EncoderSuite extends Http4sSuite {
         |
         |""".stripMargin
 
-    Helpers.encodeResponseRig(resp).assertEquals(expected)
+    encodeResponseRig(resp).assertEquals(expected)
   }
 
   test("respToBytes should not add 'Content-Length: 0' to a chunked response with an empty body") {
@@ -290,28 +273,7 @@ class EncoderSuite extends Http4sSuite {
         |
         |""".stripMargin
 
-    Helpers.encodeResponseRig(resp).assertEquals(expected)
-  }
-
-  test("encoder a response where entity is not allowed correctly") {
-    val resp = Response[IO](Status.NoContent)
-    val expected =
-      """HTTP/1.1 204 No Content
-      |
-      |""".stripMargin
-
-    Helpers.encodeResponseRig(resp).assertEquals(expected)
-  }
-
-  test("encode an empty HEAD response correctly") {
-    val req = Request[IO](Method.HEAD)
-    val resp = Response[IO](Status.Ok)
-    val expected =
-      """HTTP/1.1 200 OK
-      |
-      |""".stripMargin
-
-    Helpers.encodeResponseRig(req, resp).assertEquals(expected)
+    encodeResponseRig(resp).assertEquals(expected)
   }
 
   test("encode a response with a body correctly") {
@@ -325,6 +287,171 @@ class EncoderSuite extends Http4sSuite {
       |
       |Not Found""".stripMargin
 
-    Helpers.encodeResponseRig(resp).assertEquals(expected)
+    encodeResponseRig(resp).assertEquals(expected)
+  }
+
+  test("respToBytes should not generate body for a HEAD request response") {
+    val respNoBody = Response[IO](Status.Ok)
+    val respStreamedBody = respNoBody.withEntity(Stream.chunk[IO, String](Chunk("42")))
+    val respStrictBody = respNoBody.withEntity("42")
+    val req = Request[IO](Method.HEAD)
+
+    val expectedForNoBody =
+      """HTTP/1.1 200 OK
+        |
+        |""".stripMargin
+
+    val expectedForStrictBody =
+      """HTTP/1.1 200 OK
+        |Content-Length: 2
+        |Content-Type: text/plain; charset=UTF-8
+        |
+        |""".stripMargin
+
+    val expectedForStreamedBody =
+      """HTTP/1.1 200 OK
+        |Content-Type: text/plain; charset=UTF-8
+        |
+        |""".stripMargin
+
+    encodeResponseRig(req, respNoBody).assertEquals(expectedForNoBody) *>
+      encodeResponseRig(req, respStrictBody).assertEquals(expectedForStrictBody) *>
+      encodeResponseRig(req, respStreamedBody).assertEquals(expectedForStreamedBody)
+  }
+
+  test("respToBytes should not generate body or framing headers for a 1xx response") {
+    val respNoBody = Response[IO](Status.Processing)
+    val respStreamedBody = respNoBody.withEntity(Stream.chunk[IO, String](Chunk("42")))
+    val respStrictBody = respNoBody.withEntity("42")
+
+    val expectedForNoBody =
+      """HTTP/1.1 102 Processing
+        |
+        |""".stripMargin
+
+    val expectedForBody =
+      """HTTP/1.1 102 Processing
+        |Content-Type: text/plain; charset=UTF-8
+        |
+        |""".stripMargin
+
+    encodeResponseRig(respNoBody).assertEquals(expectedForNoBody) *>
+      encodeResponseRig(respStreamedBody).assertEquals(expectedForBody) *>
+      encodeResponseRig(respStrictBody).assertEquals(expectedForBody)
+  }
+
+  test("respToBytes should not generate body or framing headers for a 204 response") {
+    val respNoBody = Response[IO](Status.NoContent)
+    val respStreamedBody = respNoBody.withEntity(Stream.chunk[IO, String](Chunk("42")))
+    val respStrictBody = respNoBody.withEntity("42")
+
+    val expectedForNoBody =
+      """HTTP/1.1 204 No Content
+        |
+        |""".stripMargin
+
+    val expectedForBody =
+      """HTTP/1.1 204 No Content
+        |Content-Type: text/plain; charset=UTF-8
+        |
+        |""".stripMargin
+
+    encodeResponseRig(respNoBody).assertEquals(expectedForNoBody) *>
+      encodeResponseRig(respStreamedBody).assertEquals(expectedForBody) *>
+      encodeResponseRig(respStrictBody).assertEquals(expectedForBody)
+  }
+
+  test("respToBytes should not generate body for a 205 response") {
+    val respNoBody = Response[IO](Status.ResetContent)
+    val respStreamedBody = respNoBody.withEntity(Stream.chunk[IO, String](Chunk("42")))
+    val respStrictBody = respNoBody.withEntity("42")
+
+    val expectedForNoBody =
+      """HTTP/1.1 205 Reset Content
+        |Content-Length: 0
+        |
+        |""".stripMargin
+
+    val expectedForBody =
+      """HTTP/1.1 205 Reset Content
+        |Content-Type: text/plain; charset=UTF-8
+        |Content-Length: 0
+        |
+        |""".stripMargin
+
+    encodeResponseRig(respNoBody).assertEquals(expectedForNoBody) *>
+      encodeResponseRig(respStreamedBody).assertEquals(expectedForBody) *>
+      encodeResponseRig(respStrictBody).assertEquals(expectedForBody)
+  }
+
+  test("respToBytes should not generate body or framing headers for a 304 response") {
+    val respNoBody = Response[IO](Status.NotModified)
+    val respStreamedBody = respNoBody.withEntity(Stream.chunk[IO, String](Chunk("42")))
+    val respStrictBody = respNoBody.withEntity("42")
+
+    val expectedForNoBody =
+      """HTTP/1.1 304 Not Modified
+        |
+        |""".stripMargin
+
+    val expectedForBody =
+      """HTTP/1.1 304 Not Modified
+        |Content-Type: text/plain; charset=UTF-8
+        |
+        |""".stripMargin
+
+    encodeResponseRig(respNoBody).assertEquals(expectedForNoBody) *>
+      encodeResponseRig(respStreamedBody).assertEquals(expectedForBody) *>
+      encodeResponseRig(respStrictBody).assertEquals(expectedForBody)
+  }
+
+  test("respToBytes should drain the unsent message body") {
+    IO.ref(false).flatMap { ref =>
+      val req = Request[IO](Method.HEAD)
+      val resp = Response(Status.Ok).withEntity(
+        Stream.chunk[IO, String](Chunk("42")).onFinalizeWeak(ref.set(true))
+      )
+
+      encodeResponseRig(req, resp) *> ref.get.assert
+    }
+  }
+
+  test("respToBytes should send headers first before draining the unsent message body") {
+    val resp = Response[IO](Status.NoContent, body = Stream.never[IO])
+    val req = Request[IO](Method.GET)
+
+    val expected =
+      """HTTP/1.1 204 No Content
+        |
+        |""".stripMargin
+
+    Encoder
+      .respToBytes(req.some, resp, Defaults.IdleTimeout)
+      .chunks
+      .head
+      .compile
+      .lastOrError
+      .timeout(1.second)
+      .map(c => stripLines(new String(c.toArray)))
+      .assertEquals(expected)
+  }
+
+  test("respToBytes should handle idle timeout expiration when draining the unsent message body") {
+    val resp = Response[IO](Status.NoContent, body = Stream.never[IO])
+    val req = Request[IO](Method.GET)
+
+    val expected =
+      """HTTP/1.1 204 No Content
+        |
+        |""".stripMargin
+
+    Encoder
+      .respToBytes(req.some, resp, 100.millis)
+      .chunks
+      .compile
+      .lastOrError
+      .timeout(1.second)
+      .map(c => stripLines(new String(c.toArray)))
+      .assertEquals(expected)
   }
 }
