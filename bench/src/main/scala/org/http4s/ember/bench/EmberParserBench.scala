@@ -18,8 +18,10 @@ package org.http4s.ember.bench
 
 import cats.effect.IO
 import cats.effect.unsafe.implicits.global
+import cats.syntax.option._
 import fs2.Chunk
 import org.http4s._
+import org.http4s.ember.core.Defaults
 import org.http4s.ember.core.Parser
 import org.openjdk.jmh.annotations._
 
@@ -70,7 +72,11 @@ object EmberParserBench {
       req = Request[IO]().withEntity("Hello Bench!")
       resp = Response[IO]().withEntity("Hello Bench!")
       reqBytes = org.http4s.ember.core.Encoder.reqToBytes(req).compile.to(Array).unsafeRunSync()
-      respBytes = org.http4s.ember.core.Encoder.respToBytes(resp).compile.to(Array).unsafeRunSync()
+      respBytes = org.http4s.ember.core.Encoder
+        .respToBytes(req.some, resp, Defaults.IdleTimeout)
+        .compile
+        .to(Array)
+        .unsafeRunSync()
 
       println(s"Content-Length: ${req.contentLength}")
     }

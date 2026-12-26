@@ -451,7 +451,7 @@ private[server] object ServerHelpers extends ServerHelpersPlatform {
       onWriteFailure: (Option[Request[F]], Response[F], Throwable) => F[Unit],
   ): F[Unit] =
     Encoder
-      .respToBytes[F](request, resp)
+      .respToBytes[F](request, resp, idleTimeout)
       .through(_.chunks.foreach(c => timeoutMaybe(socket.write(c), idleTimeout)))
       .compile
       .drain

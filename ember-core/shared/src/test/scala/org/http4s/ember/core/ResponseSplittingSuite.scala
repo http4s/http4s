@@ -17,20 +17,20 @@
 package org.http4s
 package ember.core
 
-import cats.effect.Concurrent
 import cats.effect.IO
-import cats.implicits._
+import cats.effect.kernel.Temporal
+import cats.syntax.all._
 import org.http4s.implicits._
 import org.typelevel.ci._
 
 import scala.annotation.nowarn
 
 class ResponseSplittingSuite extends Http4sSuite {
-  def attack[F[_]](app: HttpApp[F], req: Request[F])(implicit F: Concurrent[F]): F[Response[F]] =
+  def attack[F[_]](app: HttpApp[F], req: Request[F])(implicit F: Temporal[F]): F[Response[F]] =
     for {
       resp <- app(req)
       respBytes <- Encoder
-        .respToBytes(resp)
+        .respToBytes(req.some, resp, Defaults.IdleTimeout)
         .compile
         .to(Array)
       result <- Parser.Response.parser[F](1024)(respBytes, F.pure(None))
