@@ -26,6 +26,7 @@ import org.http4s.headers.`Content-Length`
 import org.http4s.headers.`Transfer-Encoding`
 import org.http4s.syntax.literals._
 
+import java.util.concurrent.TimeoutException
 import scala.annotation.nowarn
 import scala.concurrent.duration._
 
@@ -436,22 +437,15 @@ class EncoderSuite extends Http4sSuite {
       .assertEquals(expected)
   }
 
-  test("respToBytes should handle idle timeout expiration when draining the unsent message body") {
+  test("respToBytes throws a TimeoutException if draining an unsent body exceeds idleTimeout") {
     val resp = Response[IO](Status.NoContent, body = Stream.never[IO])
     val req = Request[IO](Method.GET)
-
-    val expected =
-      """HTTP/1.1 204 No Content
-        |
-        |""".stripMargin
 
     Encoder
       .respToBytes(req.some, resp, 100.millis)
       .chunks
       .compile
       .lastOrError
-      .timeout(1.second)
-      .map(c => stripLines(new String(c.toArray)))
-      .assertEquals(expected)
+      .intercept[TimeoutException]
   }
 }

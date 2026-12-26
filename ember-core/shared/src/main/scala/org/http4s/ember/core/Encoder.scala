@@ -58,7 +58,7 @@ private[ember] object Encoder {
   ): Stream[F, Byte] = {
     val drainRespBody = (r: Response[F]) =>
       idleTimeout match {
-        case fd: FiniteDuration => r.body.drain.interruptAfter(fd)
+        case fd: FiniteDuration => r.body.drain.timeout(fd)
         case _ => r.body.drain
       }
     responseToBytes(request, resp, drainRespBody)
