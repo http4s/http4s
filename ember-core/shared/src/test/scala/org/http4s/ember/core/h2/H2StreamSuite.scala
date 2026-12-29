@@ -213,7 +213,7 @@ class H2StreamSuite extends Http4sSuite {
     "client should not hang when endStream is sent by H2Frame.Headers as trailers"
   ) {
     for {
-      hpack <- Hpack.create[IO](1024)
+      hpack <- Hpack.create[IO](1024, defaultSettings.tableSize.size)
       stream <- clientStream(defaultSettings)
       headers <- hpack.encodeHeaders(
         NonEmptyList.of(

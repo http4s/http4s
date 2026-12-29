@@ -53,6 +53,14 @@ private[h2] sealed trait EncodableH2Frame {
   * frames.
   */
 private[h2] object EncodableH2Frame {
+  final case class DynamicTableSizeChangeSettingsAck(headerTableSizes: List[Int])
+      extends EncodableH2Frame {
+    def toH2Frame[F[_]: Applicative](hpack: Hpack[F]): F[H2Frame] =
+      headerTableSizes
+        .traverse_(hpack.updateMaxTableSizeSetting)
+        .as(H2Frame.Settings.Ack)
+  }
+
   // repeat the above for Headers
   final case class Headers(
       identifier: Int,

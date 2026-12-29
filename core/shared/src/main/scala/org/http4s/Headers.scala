@@ -92,10 +92,10 @@ final class Headers(val headers: List[Header.Raw]) extends AnyVal {
   def removePayloadHeaders: Headers =
     transform(_.filterNot(h => Headers.PayloadHeaderKeys(h.name)))
 
-  /** Puts a `Content-Length` header, replacing any existing.  Removes
-    * any existing `chunked` value from the `Transfer-Encoding`
-    * header.  It is critical that the supplied content length
-    * accurately describe the length of the body stream.
+  /** Puts a `Content-Length` header, replacing any existing one. It also removes
+    * any `Transfer-Encoding` header to comply with RFC 9112 §6.2.
+    * It is critical that the supplied content length accurately describes
+    * the length of the body stream and that the body has no transfer coding.
     *
     * {{{
     * scala> import org.http4s.headers._
@@ -109,13 +109,13 @@ final class Headers(val headers: List[Header.Raw]) extends AnyVal {
     *      |   `Transfer-Encoding`(TransferCoding.chunked, TransferCoding.gzip),
     *      |   `Content-Type`(MediaType.text.plain))
     * scala> chunkedGzipped.withContentLength(`Content-Length`.unsafeFromLong(1024))
-    * res1: Headers = Headers(Content-Length: 1024, Transfer-Encoding: gzip, Content-Type: text/plain)
+    * res1: Headers = Headers(Content-Length: 1024, Content-Type: text/plain)
     *
     * scala> val const = Headers(
     *      |   `Content-Length`(2048),
     *      |   `Content-Type`(MediaType.text.plain))
     * scala> const.withContentLength(`Content-Length`.unsafeFromLong(1024))
-    * res1: Headers = Headers(Content-Length: 1024, Content-Type: text/plain)
+    * res2: Headers = Headers(Content-Length: 1024, Content-Type: text/plain)
     * }}}
     */
   def withContentLength(contentLength: `Content-Length`): Headers =
@@ -124,15 +124,7 @@ final class Headers(val headers: List[Header.Raw]) extends AnyVal {
       b += contentLength.toRaw1
       hs.foreach { h =>
         h.name match {
-          case `Transfer-Encoding`.name =>
-            `Transfer-Encoding`
-              .parse(h.value)
-              .redeem[Unit](
-                _ => b += h,
-                _.filter(_ != TransferCoding.chunked)
-                  .foreach(b += _.toRaw1),
-              )
-          case `Content-Length`.name =>
+          case `Transfer-Encoding`.name | `Content-Length`.name =>
             ()
           case _ =>
             b += h

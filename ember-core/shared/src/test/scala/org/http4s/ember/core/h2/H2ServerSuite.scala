@@ -74,8 +74,8 @@ class H2ServerSuite extends H2Suite {
       input <- Queue.unbounded[IO, Chunk[Byte]]
       writes <- Ref[IO].of(ByteVector.empty)
       logger <- NoOpFactory[IO].fromClass(classOf[H2ServerSuite])
-      hpack <- Hpack.create[IO](Int.MaxValue)
       settings = H2Frame.Settings.ConnectionSettings.default
+      hpack <- Hpack.create[IO](Int.MaxValue, settings.tableSize.size)
       server <- H2Server
         .fromSocket(
           stubSocket(input, writes),

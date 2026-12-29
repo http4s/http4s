@@ -674,7 +674,7 @@ private[h2] class H2Connection[F[_]](
                 (newSettings, differenceInWindow, differenceInMaxConcurrentStreams),
               )
             }
-            (settings, differenceInWindow, differenceInMaxConcurrentStreams) = t
+            (connectionSettings, differenceInWindow, differenceInMaxConcurrentStreams) = t
 
             _ <- mapRef.get.flatMap { map =>
               map.toList.traverse { case (_, stream) =>
@@ -685,8 +685,14 @@ private[h2] class H2Connection[F[_]](
               .change(differenceInMaxConcurrentStreams)
               .ifM(F.unit, goAway(H2Error.ProtocolError))
 
-            _ <- offerFrame(H2Frame.Settings.Ack)
-            _ <- settingsAck.complete(Either.right(settings)).void
+            _ <- offerFrame(
+              EncodableH2Frame.DynamicTableSizeChangeSettingsAck(
+                settings.list.collect { case H2Frame.Settings.SettingsHeaderTableSize(size) =>
+                  size.toInt
+                }
+              )
+            )
+            _ <- settingsAck.complete(Either.right(connectionSettings)).void
 
           } yield ()
         }

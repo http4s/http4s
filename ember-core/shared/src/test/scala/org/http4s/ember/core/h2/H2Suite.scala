@@ -35,6 +35,8 @@ import scala.concurrent.duration.DurationInt
 
 trait H2Suite extends Http4sSuite {
 
+  protected val defaultTableSize: Int = H2Frame.Settings.ConnectionSettings.default.tableSize.size
+
   private val fixtureAddr = SocketAddress(ip"127.0.0.1", port"0")
 
   private def fixtureSocket(
@@ -123,7 +125,8 @@ trait H2Suite extends Http4sSuite {
       created <- Queue.unbounded[IO, Int]
       closed <- Queue.unbounded[IO, Int]
       hpack <- Hpack.create[IO](
-        localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize)
+        localSettings.maxHeaderListSize.fold(Int.MaxValue)(_.listSize),
+        defaultTableSize,
       )
       lock <- Semaphore[IO](1)
       ack <- Deferred[IO, Either[Throwable, H2Frame.Settings.ConnectionSettings]]

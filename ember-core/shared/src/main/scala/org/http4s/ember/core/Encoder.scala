@@ -51,7 +51,6 @@ private[ember] object Encoder {
   ): Stream[F, Byte] = {
     var chunked = resp.isChunked
     val initSection = {
-      var appliedContentLength = false
       val stringBuilder = new StringBuilder()
 
       // Response Prelude: HTTP-Version SP STATUS CRLF
@@ -61,16 +60,7 @@ private[ember] object Encoder {
         .append(resp.status.renderString)
         .append(CRLF)
 
-      // Apply each header followed by a CRLF
-      resp.headers.foreach { h =>
-        if (h.isNameValid) {
-          appliedContentLength = appliedContentLength || h.name == `Content-Length`.name
-
-          stringBuilder.append(h.name).append(": ")
-          appendSanitized(stringBuilder, h.value)
-          stringBuilder.append(CRLF)
-        }
-      }
+      val appliedContentLength = appendHeaders(stringBuilder, resp.headers, isChunked = chunked)
 
       def isEmptyBody = resp.body eq EmptyBody
 
@@ -82,13 +72,14 @@ private[ember] object Encoder {
           resp.status == Status.NoContent ||
           resp.status == Status.NotModified
 
-      if (!appliedContentLength && isEmptyBody && !skipFramingHeader) {
+      if (!chunked && !appliedContentLength && isEmptyBody && !skipFramingHeader) {
         stringBuilder.append(zeroContentLengthRaw).append(CRLF)
-        chunked = false
+        ()
       } else if (!chunked && !appliedContentLength && !skipFramingHeader) {
         stringBuilder.append(chunkedTransferEncodingHeaderRaw).append(CRLF)
         chunked = true
       }
+
       // Final CRLF terminates headers and signals body to follow.
       stringBuilder.append(CRLF)
       stringBuilder.toString.getBytes(StandardCharsets.ISO_8859_1)
@@ -118,7 +109,6 @@ private[ember] object Encoder {
     } else {
       var chunked = req.isChunked
       val initSection = {
-        var appliedContentLength = false
         val stringBuilder = new StringBuilder()
 
         // Request-Line   = Method SP Request-URI SP HTTP-Version CRLF
@@ -139,22 +129,14 @@ private[ember] object Encoder {
               .append(CRLF)
           }
 
-        // Apply each header followed by a CRLF
-        req.headers.foreach { h =>
-          if (h.isNameValid) {
-            appliedContentLength = appliedContentLength || h.name == `Content-Length`.name
-
-            stringBuilder.append(h.name).append(": ")
-            appendSanitized(stringBuilder, h.value)
-            stringBuilder.append(CRLF)
-          }
-        }
+        val appliedContentLength = appendHeaders(stringBuilder, req.headers, isChunked = chunked)
 
         def isEmptyBody = req.body eq EmptyBody
         def isNoPayloadMethod = NoPayloadMethods.contains(req.method)
-        if (!appliedContentLength && isEmptyBody && !isNoPayloadMethod) {
+
+        if (!chunked && !appliedContentLength && isEmptyBody && !isNoPayloadMethod) {
           stringBuilder.append(zeroContentLengthRaw).append(CRLF)
-          chunked = false
+          ()
         } else if (!chunked && !appliedContentLength && !isNoPayloadMethod) {
           stringBuilder.append(chunkedTransferEncodingHeaderRaw).append(CRLF)
           chunked = true
@@ -176,4 +158,34 @@ private[ember] object Encoder {
   }
 
   private[this] val ForbiddenUriCharacters = CharPredicate(0x0.toChar, '\r', '\n')
+
+  // Applies each header followed by a CRLF. Returns `true` if `Content-Length` was set.
+  private[this] def appendHeaders(
+      sb: StringBuilder,
+      headers: Headers,
+      isChunked: Boolean,
+  ): Boolean = {
+    var appliedContentLength = false
+
+    headers.foreach { h =>
+      h.name match {
+        // RFC 9112 §6.2: a sender MUST NOT send a Content-Length header field
+        // in any message that contains a Transfer-Encoding header field.
+        case `Content-Length`.name if isChunked =>
+          ()
+
+        case hn if h.isNameValid =>
+          if (hn == `Content-Length`.name) appliedContentLength = true
+
+          sb.append(hn).append(": ")
+          appendSanitized(sb, h.value)
+          sb.append(CRLF)
+
+        case _ => ()
+      }
+    }
+
+    appliedContentLength
+  }
+
 }
